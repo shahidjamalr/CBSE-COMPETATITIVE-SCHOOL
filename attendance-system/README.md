@@ -31,7 +31,7 @@ The entrance camera is designed to scan without a staff member standing beside i
 
 **Delivery is not connected yet:** the **Parent alerts** screen shows queued records, and no SMS or WhatsApp message is sent. Connecting a provider requires the school to choose a channel, set up its sender account and approved message, and supply credentials outside GitHub. A suitable message is: “CBSE Competitive School: Attendance for [student] was marked at [time] today.” The phone decides whether a message makes a sound; the software cannot force it to ring.
 
-Three matching frames do not prove liveness. Before unattended use, test false matches, photo/phone-screen spoofing, lighting, network outages, and notification retries on the actual entrance camera. Continue a manual attendance fallback. A recognition match alone is not proof that a child is safe inside the premises.
+**Camera attendance is currently locked.** The scan page disables Start camera, the scan API returns HTTP 503, and the CLI scan command raises an error unless a liveness verifier is supplied. The verifier interface is `is_live(frame, face)`, but no production verifier is included. Three matching frames do not prove liveness. Before unattended use, integrate and validate presentation attack detection on the entrance camera against prints and phone-screen replays, then test false matches, lighting, outages, and notification retries. Continue a manual attendance fallback. A recognition match alone is not proof that a child is safe inside the premises.
 
 If you used an earlier version, the first start makes a database backup and migrates the roster so students can exist without face embeddings. The original attendance entries are preserved.
 
@@ -51,18 +51,18 @@ Backups contain biometric embeddings and student records. The default backup sta
 python attendance.py enroll STU001 "Asha Kumar" "Class 10"
 python attendance.py enroll STU002 "Rahul Singh" "Class 10" --camera 1
 python attendance.py students
-python attendance.py scan
+# Camera scan is locked until a validated liveness verifier is installed.
 python attendance.py report
 python attendance.py report --day 2026-11-28 --csv data/attendance-2026-11-28.csv
 python attendance.py delete STU001
 ```
 
-During enrollment, keep exactly one face visible and press **Space** three times with small angle changes. During scanning, press **Q** or **Esc** to stop. `--camera 1` selects another camera. Unknown or uncertain faces are not marked. A confident match must persist for three frames, and a student receives only one entry per calendar day according to the computer's local time. The daily report shows all enrolled students as Present or Absent. `delete` removes the student's embedding and attendance history.
+During enrollment, keep exactly one face visible and press **Space** three times with small angle changes. `--camera 1` selects another camera. Once a validated liveness verifier is integrated, unknown or uncertain faces are not marked; a confident match must persist for three frames, and a student receives only one entry per calendar day according to the computer's local time. The daily report shows all enrolled students as Present or Absent. `delete` removes the student's embedding and attendance history.
 
 For a separate database, pass `--db /path/to/attendance.db` before the command. The default is `data/attendance.db`. Keep that file restricted to authorized staff and back it up securely. Obtain informed consent (and guardian consent where appropriate) before enrollment. Provide a non-biometric attendance option and a process to correct mistakes.
 
 ## Limits and next steps
 
-This is a prototype for a supervised check-in point, not a production attendance system. A printed photo or phone screen may fool face matching; the three-frame check is **not** liveness detection. A staff member should review attendance and correct false matches and missed matches before relying on records. Lighting, camera angle, masks, and similar-looking people affect accuracy. The `0.50` similarity threshold and `0.05` margin are starting values, not validated accuracy guarantees. Test with consenting volunteers and tune them before broader use. For deployment, add liveness checks, access control, encryption, audit logs, retention rules, and an administrator interface.
+This is a prototype, not a production attendance system. A printed photo or phone screen may fool face matching; the three-frame check is **not** liveness detection. The scan remains locked until a verifier is integrated and tested. The daily register still needs review and correction. Lighting, camera angle, masks, and similar-looking people affect accuracy. The `0.50` similarity threshold and `0.05` margin are starting values, not validated accuracy guarantees. Test with consenting volunteers and tune them before broader use. For deployment, add access control, encryption, audit logs, retention rules, and an administrator interface.
 
 Run local logic tests with `python -m unittest discover -s tests -v`. Camera and model inference need to be tested on a machine with the installed dependencies, downloaded models, and an attached camera. The confidence threshold must be calibrated against consenting students in school lighting before official attendance use.
