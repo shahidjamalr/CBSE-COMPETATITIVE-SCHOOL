@@ -25,6 +25,14 @@ python webapp.py
 
 Open `http://127.0.0.1:5000` on the **same computer**. Sign in and add students one at a time, or import a CSV roster using the downloadable template (`student_id,name,class_name`). Students can be marked present manually without any face enrollment. The register shows all students as Present or Absent and has a quick **Mark present** action. Staff can correct an entry with a reason, filter by class, and export CSV. Face enrollment is optional; it captures three samples and rejects a close match to an existing student ID. The staff password is set in your terminal and is not committed to GitHub. Use a restricted school computer account and keep the database securely backed up. The interface binds only to `127.0.0.1`; it is not an internet service or a phone-accessible server.
 
+## Parent arrival alerts
+
+The entrance camera is designed to scan without a staff member standing beside it. Add each parent or guardian number with recorded permission in **Students**. A first successful match on a school day creates one local arrival alert per guardian; manual check-in can do the same. Later repeated scans do not create another alert. If staff correct an erroneous attendance entry before delivery, the queued alerts are canceled. Corrections after an alert is sent need a follow-up message or phone call.
+
+**Delivery is not connected yet:** the **Parent alerts** screen shows queued records, and no SMS or WhatsApp message is sent. Connecting a provider requires the school to choose a channel, set up its sender account and approved message, and supply credentials outside GitHub. A suitable message is: “CBSE Competitive School: Attendance for [student] was marked at [time] today.” The phone decides whether a message makes a sound; the software cannot force it to ring.
+
+Three matching frames do not prove liveness. Before unattended use, test false matches, photo/phone-screen spoofing, lighting, network outages, and notification retries on the actual entrance camera. Continue a manual attendance fallback. A recognition match alone is not proof that a child is safe inside the premises.
+
 If you used an earlier version, the first start makes a database backup and migrates the roster so students can exist without face embeddings. The original attendance entries are preserved.
 
 Make a consistent backup before software updates and at least weekly:
