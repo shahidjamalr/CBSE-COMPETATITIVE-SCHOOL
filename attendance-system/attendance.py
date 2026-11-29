@@ -4,6 +4,7 @@ import argparse
 import csv
 from datetime import datetime
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -45,6 +46,27 @@ def connect(path):
             action TEXT NOT NULL,
             at TEXT NOT NULL,
             note TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS parent_contacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_id TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+            label TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            consent_at TEXT NOT NULL,
+            UNIQUE(student_id, phone)
+        );
+        CREATE TABLE IF NOT EXISTS notification_outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            contact_id INTEGER NOT NULL REFERENCES parent_contacts(id) ON DELETE CASCADE,
+            student_id TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+            day TEXT NOT NULL,
+            event TEXT NOT NULL,
+            marked_at TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            sent_at TEXT,
+            UNIQUE(contact_id, day, event)
         );
     """)
     column = next(row for row in db.execute("PRAGMA table_info(students)") if row[1] == "embedding")
@@ -188,13 +210,50 @@ def identify(feature, roster, threshold=THRESHOLD, margin=0.05):
 
 
 def mark(db, student_id, score, when=None):
+    """Record a repeated camera match and queue parent alerts once."""
     when = when or datetime.now().astimezone()
     with db:
         cursor = db.execute(
             "INSERT OR IGNORE INTO attendance VALUES (?, ?, ?, ?)",
             (student_id, when.date().isoformat(), when.isoformat(timespec="seconds"), score),
         )
+        if cursor.rowcount:
+            queue_arrival_alerts(db, student_id, when.date().isoformat(),
+                                 when.isoformat(timespec="seconds"))
     return cursor.rowcount == 1
+
+
+def normalize_parent_phone(phone):
+    """Use Indian E.164 numbers for the school's initial deployment."""
+    digits = re.sub(r"[\s()-]", "", phone.strip())
+    if re.fullmatch(r"[6-9]\d{9}", digits):
+        return "+91" + digits
+    if re.fullmatch(r"\+91[6-9]\d{9}", digits):
+        return digits
+    raise ValueError("Use a valid 10-digit Indian mobile number")
+
+
+def add_parent_contact(db, student_id, label, phone, consent):
+    if not consent:
+        raise ValueError("Guardian consent is required before saving a notification number")
+    if not label.strip() or len(label.strip()) > 50:
+        raise ValueError("Enter a guardian label (up to 50 characters)")
+    phone = normalize_parent_phone(phone)
+    with db:
+        db.execute("INSERT INTO parent_contacts(student_id,label,phone,consent_at) VALUES (?,?,?,?)",
+                   (student_id, label.strip(), phone,
+                    datetime.now().astimezone().isoformat(timespec="seconds")))
+
+
+def queue_arrival_alerts(db, student_id, day, marked_at):
+    """Queue at most one arrival alert per guardian and school day."""
+    db.execute("""INSERT INTO notification_outbox
+        (contact_id, student_id, day, event, marked_at)
+        SELECT id, student_id, ?, 'arrival', ? FROM parent_contacts WHERE student_id=?
+        ON CONFLICT(contact_id, day, event) DO UPDATE SET
+            status='queued', marked_at=excluded.marked_at, attempts=0, last_error=NULL
+        WHERE notification_outbox.status='canceled'""",
+        (day, marked_at, student_id))
 
 
 def correct_attendance(db, student_id, day, present, note):
@@ -203,12 +262,19 @@ def correct_attendance(db, student_id, day, present, note):
         raise ValueError("A reason is required for an attendance correction")
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     with db:
+        was_present = db.execute("SELECT 1 FROM attendance WHERE student_id=? AND day=?",
+                                 (student_id, day)).fetchone() is not None
         if present:
             db.execute("""INSERT INTO attendance VALUES (?, ?, ?, ?)
                 ON CONFLICT(student_id, day) DO UPDATE SET marked_at=excluded.marked_at,
                 score=excluded.score""", (student_id, day, now, -1.0))
+            if not was_present:
+                queue_arrival_alerts(db, student_id, day, now)
         else:
             db.execute("DELETE FROM attendance WHERE student_id=? AND day=?", (student_id, day))
+            db.execute("""UPDATE notification_outbox SET status='canceled'
+                WHERE student_id=? AND day=? AND event='arrival' AND status='queued'""",
+                (student_id, day))
         db.execute("INSERT INTO audit(student_id, day, action, at, note) VALUES (?, ?, ?, ?, ?)",
                    (student_id, day, "present" if present else "absent", now, note.strip()))
 
@@ -223,6 +289,7 @@ def manual_check_in(db, student_id, day=None):
         if cursor.rowcount:
             db.execute("INSERT INTO audit(student_id, day, action, at, note) VALUES (?, ?, ?, ?, ?)",
                        (student_id, day, "manual-present", now.isoformat(timespec="seconds"), "Staff check-in"))
+            queue_arrival_alerts(db, student_id, day, now.isoformat(timespec="seconds"))
     return cursor.rowcount == 1
 
 
