@@ -6,7 +6,9 @@ from pathlib import Path
 
 import numpy as np
 
-from attendance import backup_database, combine_samples, connect, correct_attendance, enroll, identify, mark, students
+from attendance import (add_student, backup_database, combine_samples, connect,
+                        correct_attendance, enroll, identify, import_roster,
+                        manual_check_in, mark, roster_rows, students)
 
 
 class AttendanceTests(unittest.TestCase):
@@ -38,7 +40,7 @@ class AttendanceTests(unittest.TestCase):
 
     def test_duplicate_id_is_rejected(self):
         enroll(self.db, "S01", "A", "10", [1, 0])
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaisesRegex(ValueError, "already has a face enrollment"):
             enroll(self.db, "S01", "Other", "10", [0, 1])
 
     def test_correction_requires_reason_and_is_audited(self):
@@ -68,6 +70,42 @@ class AttendanceTests(unittest.TestCase):
             self.assertEqual(copy.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         with self.assertRaises(FileExistsError):
             backup_database(self.db, backup)
+
+    def test_roster_import_is_atomic_and_manual_check_in_is_unique(self):
+        rows = [{"student_id": "A1", "name": "Asha", "class_name": "10-A"},
+                {"student_id": "B2", "name": "Bina", "class_name": "10-A"}]
+        self.assertEqual(import_roster(self.db, rows), (2, 0))
+        self.assertEqual(import_roster(self.db, rows), (0, 2))
+        self.assertEqual(len(roster_rows(self.db)), 2)
+        self.assertEqual(len(students(self.db)), 0)
+        with self.assertRaises(ValueError):
+            import_roster(self.db, [rows[0], {**rows[1], "name": "Wrong"}])
+        self.assertTrue(manual_check_in(self.db, "A1", "2026-11-29"))
+        self.assertFalse(manual_check_in(self.db, "A1", "2026-11-29"))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM audit").fetchone()[0], 1)
+        enroll(self.db, "A1", "Asha", "10-A", [1, 0])
+        self.assertEqual(len(students(self.db)), 1)
+        with self.assertRaisesRegex(ValueError, "match the roster"):
+            enroll(self.db, "B2", "Different name", "10-A", [0, 1])
+
+    def test_migration_preserves_old_attendance_and_creates_backup(self):
+        path = Path(self.temp.name) / "old.db"
+        with sqlite3.connect(path) as old:
+            old.executescript("""CREATE TABLE students (
+                student_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                class_name TEXT NOT NULL, embedding BLOB NOT NULL, created_at TEXT NOT NULL);
+                CREATE TABLE attendance (student_id TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+                day TEXT NOT NULL, marked_at TEXT NOT NULL, score REAL NOT NULL, PRIMARY KEY(student_id,day));
+                CREATE TABLE audit (id INTEGER PRIMARY KEY, student_id TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+                day TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL, note TEXT NOT NULL);""")
+            old.execute("INSERT INTO students VALUES (?,?,?,?,?)", ("A1", "Asha", "10-A", b"1234", "2026-11-01"))
+            old.execute("INSERT INTO attendance VALUES (?,?,?,?)", ("A1", "2026-11-28", "2026-11-28T09:00:00", 0.8))
+        with connect(path) as migrated:
+            add_student(migrated, "B2", "Bina", "10-A")
+            self.assertEqual(migrated.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(migrated.execute("SELECT COUNT(*) FROM attendance").fetchone()[0], 1)
+            self.assertEqual(migrated.execute("SELECT COUNT(*) FROM students").fetchone()[0], 2)
+        self.assertEqual(len(list((path.parent / "backups").glob("before-roster-migration-*.db"))), 1)
 
 
 if __name__ == "__main__":
