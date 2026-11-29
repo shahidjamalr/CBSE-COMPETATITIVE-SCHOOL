@@ -4,6 +4,7 @@ import base64
 import csv
 from datetime import date, datetime
 from functools import wraps
+from contextlib import closing
 import io
 import os
 import secrets
@@ -12,7 +13,7 @@ import sqlite3
 from flask import Flask, Response, abort, jsonify, redirect, render_template_string, request, session, url_for
 import numpy as np
 
-from attendance import DEFAULT_DB, THRESHOLD, Vision, combine_samples, connect, correct_attendance, enroll, identify, mark, students
+from attendance import DEFAULT_DB, THRESHOLD, Vision, add_student, combine_samples, connect, correct_attendance, enroll, identify, import_roster, manual_check_in, mark, roster_rows, students
 
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -31,7 +32,7 @@ table{border-collapse:collapse;width:100%;overflow:auto}td,th{padding:9px;text-a
 .scroll{overflow:auto}.small{font-size:13px;color:#49627a}
 </style></head><body><header><h1>CBSE Competitive School · Mohania</h1>
 {% if session.get('staff') %}<nav><a href="{{ url_for('home') }}">Dashboard</a>
-<a href="{{ url_for('enroll_page') }}">Enroll</a><a href="{{ url_for('scan_page') }}">Scan</a>
+<a href="{{ url_for('enroll_page') }}">Students</a><a href="{{ url_for('scan_page') }}">Scan</a>
 <a href="{{ url_for('report_page') }}">Attendance</a><a href="{{ url_for('logout') }}">Log out</a></nav>{% endif %}
 </header><main>{% if message %}<p class="{{ 'error' if error else 'notice' }}">{{ message }}</p>{% endif %}
 {{ content|safe }}</main></body></html>"""
@@ -43,11 +44,24 @@ LOGIN = """<section class="card"><h2>Staff sign in</h2><form method="post">
 HOME = """<section class="card"><h2>Today's attendance</h2>
 <p><strong>{{ total }}</strong> enrolled · <strong>{{ present }}</strong> present ·
 <strong>{{ total - present }}</strong> pending or absent</p>
-<p>1. Enroll students with permission. 2. Scan at the supervised entrance.
+<p>1. Add the student roster. 2. Mark attendance manually or enroll faces with permission.
 3. Review and correct the daily attendance before using it.</p>
 <p class="small">Face matching can make mistakes and a photo may fool the camera. Keep a manual option.</p></section>"""
 
-ENROLL = """<section class="card"><h2>Enroll a student</h2>
+ENROLL = """<section class="card"><h2>Add students to the roster</h2>
+<form method="post" action="{{ url_for('add_roster_student') }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input name="student_id" required maxlength="60" placeholder="Student ID">
+<input name="name" required maxlength="120" placeholder="Full name">
+<input name="class_name" required maxlength="60" placeholder="Class / section (e.g. 10-A)">
+<button>Add student</button></form>
+<form method="post" action="{{ url_for('upload_roster') }}" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Import roster CSV <input type="file" name="roster" accept=".csv,text/csv" required></label>
+<button>Import CSV</button></form>
+<a href="{{ url_for('roster_template') }}">Download CSV template</a>
+<p class="small">Columns: student_id,name,class_name. Import adds new students and skips identical rows.</p></section>
+<section class="card"><h2>Enroll a face (optional)</h2>
 <p>Only one student should be in the frame. We capture three samples with small angle changes. Use the student's official school ID.</p>
 <form id="enroll"><input id="sid" required maxlength="60" placeholder="Student ID">
 <input id="name" required maxlength="120" placeholder="Full name">
@@ -56,8 +70,9 @@ ENROLL = """<section class="card"><h2>Enroll a student</h2>
 <button type="button" onclick="startCamera()">Start camera</button>
 <button type="submit">Capture 3 samples and enroll</button></form>
 <video id="video" autoplay playsinline muted></video><p id="result" role="status"></p></section>
-<section class="card scroll"><h2>Enrolled students</h2><table><tr><th>ID</th><th>Name</th><th>Class</th><th>Action</th></tr>
-{% for sid, name, cls, _ in roster %}<tr><td>{{ sid }}</td><td>{{ name }}</td><td>{{ cls }}</td>
+<section class="card scroll"><h2>Student roster</h2><table><tr><th>ID</th><th>Name</th><th>Class</th><th>Face</th><th>Action</th></tr>
+{% for sid, name, cls, has_face in roster %}<tr><td>{{ sid }}</td><td>{{ name }}</td><td>{{ cls }}</td>
+<td>{{ 'Enrolled' if has_face else 'Not enrolled' }}</td>
 <td><form method="post" action="{{ url_for('delete_student') }}" onsubmit="return confirm('Delete this student and attendance history?')">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="student_id" value="{{ sid }}">
 <button>Delete</button></form></td></tr>{% endfor %}</table></section>"""
@@ -80,7 +95,8 @@ REPORT = """<section class="card"><h2>Attendance register</h2>
 <form method="post" action="{{ url_for('correction') }}">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="student_id" value="{{ sid }}">
 <input type="hidden" name="day" value="{{ day }}"><input type="hidden" name="class" value="{{ selected_class }}">
-<input name="reason" required maxlength="200" placeholder="Reason" aria-label="Reason for correction">
+{% if status == 'Absent' %}<button formaction="{{ url_for('manual') }}" formnovalidate>Mark present</button>{% endif %}
+<input name="reason" required maxlength="200" placeholder="Correction reason" aria-label="Reason for correction">
 <button name="status" value="present">Present</button><button name="status" value="absent">Absent</button>
 </form></td></tr>{% endfor %}</table></div></section>
 <section class="card"><h3>Corrections log · {{ day }}</h3><div class="scroll"><table>
@@ -142,7 +158,8 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
         token = session.setdefault("csrf", secrets.token_urlsafe(32))
         context["csrf"] = token
         return render_template_string(PAGE, content=render_template_string(body, **context),
-                                      message=message, error=error)
+                                      message=message or request.args.get("message"),
+                                      error=error or request.args.get("error") == "1")
 
     def staff(fn):
         @wraps(fn)
@@ -172,6 +189,10 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
             FROM students s LEFT JOIN attendance a ON s.student_id=a.student_id AND a.day=?
             WHERE (?='' OR s.class_name=?) ORDER BY s.class_name,s.name""",
                           (day, cls, cls)).fetchall()
+
+    def safe_csv_cell(value):
+        value = str(value)
+        return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
 
     def decode_image():
         payload = request.get_json(silent=True) or {}
@@ -231,7 +252,7 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
     @app.route("/")
     @staff
     def home():
-        with connect(db_path) as db:
+        with closing(connect(db_path)) as db:
             total = db.execute("SELECT COUNT(*) FROM students").fetchone()[0]
             present = db.execute("SELECT COUNT(*) FROM attendance WHERE day=?", (date.today().isoformat(),)).fetchone()[0]
         return page(HOME, total=total, present=present)
@@ -239,9 +260,53 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
     @app.route("/enroll")
     @staff
     def enroll_page():
-        with connect(db_path) as db:
-            roster = students(db)
+        with closing(connect(db_path)) as db:
+            roster = roster_rows(db)
         return page(ENROLL + CAMERA_JS, roster=roster)
+
+    @app.route("/roster-template.csv")
+    @staff
+    def roster_template():
+        return Response("student_id,name,class_name\n", mimetype="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="roster-template.csv"'})
+
+    @app.route("/students/add", methods=["POST"])
+    @staff
+    def add_roster_student():
+        check_csrf()
+        try:
+            with closing(connect(db_path)) as db:
+                with db:
+                    added = add_student(db, request.form.get("student_id", ""),
+                                        request.form.get("name", ""), request.form.get("class_name", ""))
+        except ValueError as exc:
+            return redirect(url_for("enroll_page", message=str(exc), error="1"))
+        return redirect(url_for("enroll_page", message="Student added" if added else "Student already in roster"))
+
+    @app.route("/roster/import", methods=["POST"])
+    @staff
+    def upload_roster():
+        check_csrf()
+        upload = request.files.get("roster")
+        if not upload or not upload.filename.lower().endswith(".csv"):
+            abort(400)
+        try:
+            content = upload.read(1_000_001)
+            if len(content) > 1_000_000:
+                raise ValueError("Roster file must be under 1 MB")
+            reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+            if reader.fieldnames != ["student_id", "name", "class_name"]:
+                raise ValueError("CSV header must be student_id,name,class_name")
+            rows = list(reader)
+            if not rows or len(rows) > 2000:
+                raise ValueError("CSV must contain 1 to 2000 students")
+            if any(set(row) != set(reader.fieldnames) or None in row.values() for row in rows):
+                raise ValueError("Every CSV row must have exactly three values")
+            with closing(connect(db_path)) as db:
+                added, skipped = import_roster(db, rows)
+        except (UnicodeError, csv.Error, ValueError) as exc:
+            return redirect(url_for("enroll_page", message=str(exc), error="1"))
+        return redirect(url_for("enroll_page", message=f"Imported {added}; skipped {skipped} identical rows"))
 
     @app.route("/scan")
     @staff
@@ -253,7 +318,7 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
     def report_page():
         day = valid_day(request.args.get("day", date.today().isoformat()))
         cls = request.args.get("class", "")
-        with connect(db_path) as db:
+        with closing(connect(db_path)) as db:
             rows = report_rows(db, day, cls)
             classes = [r[0] for r in db.execute("SELECT DISTINCT class_name FROM students ORDER BY class_name")]
             audit = db.execute("SELECT at,student_id,action,note FROM audit WHERE day=? ORDER BY id DESC", (day,)).fetchall()
@@ -264,12 +329,12 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
     def export_csv():
         day = valid_day(request.args.get("day", date.today().isoformat()))
         cls = request.args.get("class", "")
-        with connect(db_path) as db:
+        with closing(connect(db_path)) as db:
             rows = report_rows(db, day, cls)
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow(("student_id", "name", "class", "status", "marked_at", "score"))
-        writer.writerows(rows)
+        writer.writerows(tuple(safe_csv_cell(value) for value in row) for row in rows)
         return Response(output.getvalue(), mimetype="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="attendance-{day}.csv"'})
 
@@ -282,18 +347,32 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
         if status not in ("present", "absent"):
             abort(400)
         try:
-            with connect(db_path) as db:
+            with closing(connect(db_path)) as db:
                 correct_attendance(db, request.form.get("student_id", ""), day,
                                    status == "present", request.form.get("reason", ""))
         except (ValueError, sqlite3.IntegrityError):
             abort(400)
         return redirect(url_for("report_page", day=day, **{"class": request.form.get("class", "")}))
 
+    @app.route("/manual", methods=["POST"])
+    @staff
+    def manual():
+        check_csrf()
+        day = valid_day(request.form.get("day"))
+        try:
+            with closing(connect(db_path)) as db:
+                done = manual_check_in(db, request.form.get("student_id", ""), day)
+        except sqlite3.IntegrityError:
+            abort(400)
+        return redirect(url_for("report_page", day=day, **{
+            "class": request.form.get("class", ""),
+            "message": "Marked present" if done else "Already present"}))
+
     @app.route("/delete", methods=["POST"])
     @staff
     def delete_student():
         check_csrf()
-        with connect(db_path) as db:
+        with closing(connect(db_path)) as db:
             with db:
                 db.execute("DELETE FROM students WHERE student_id=?", (request.form.get("student_id", ""),))
         return redirect(url_for("enroll_page"))
@@ -312,7 +391,7 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
                 if len(faces) != 1:
                     return jsonify(error="Exactly one face must be visible in each sample"), 400
                 features.append(get_vision().feature(frame, faces[0]))
-            with connect(db_path) as db:
+            with closing(connect(db_path)) as db:
                 enroll(db, str(payload.get("student_id", "")), str(payload.get("name", "")),
                        str(payload.get("class_name", "")), combine_samples(features))
         except sqlite3.IntegrityError:
@@ -334,7 +413,7 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
         previous = state["counts"]
         found = set()
         matches = []
-        with connect(db_path) as db:
+        with closing(connect(db_path)) as db:
             roster = students(db)
             for face in get_vision().faces(frame):
                 match = identify(get_vision().feature(frame, face), roster, THRESHOLD)
