@@ -1,6 +1,6 @@
 # Face Attendance — local prototype
 
-Enroll a student with a webcam, recognize enrolled faces in a live camera feed, and mark each student present at most once per day. Attendance is saved in a local SQLite database. The program does not upload images or keep the original camera frames. It stores face embeddings, which are still sensitive biometric data.
+Maintain a school roster and attendance register, with optional webcam face enrollment and recognition. Staff can mark attendance manually before camera recognition is enabled. Attendance is saved in a local SQLite database. The program does not upload images or keep the original camera frames. When faces are enrolled, it stores embeddings, which are sensitive biometric data.
 
 ## Set up
 
@@ -24,7 +24,9 @@ export ATTENDANCE_ADMIN_PASSWORD='replace-this-with-a-long-private-password'
 python webapp.py
 ```
 
-Open `http://127.0.0.1:5000` on the **same computer**. Sign in, enroll students using their official IDs and class sections (for example, `10-A`), scan at the supervised entrance, and review or correct the daily register. Enrollment captures three samples and rejects a close match to an existing student ID. Corrections require a reason and are recorded in a local audit log. Attendance can be filtered by class and exported as CSV. The staff password is set in your terminal and is not committed to GitHub. Use a restricted school computer account and keep the database securely backed up. The interface binds only to `127.0.0.1`; it is not an internet service or a phone-accessible server.
+Open `http://127.0.0.1:5000` on the **same computer**. Sign in and add students one at a time, or import a CSV roster using the downloadable template (`student_id,name,class_name`). Students can be marked present manually without any face enrollment. The register shows all students as Present or Absent and has a quick **Mark present** action. Staff can correct an entry with a reason, filter by class, and export CSV. Face enrollment is optional; it captures three samples and rejects a close match to an existing student ID. The staff password is set in your terminal and is not committed to GitHub. Use a restricted school computer account and keep the database securely backed up. The interface binds only to `127.0.0.1`; it is not an internet service or a phone-accessible server.
+
+If you used an earlier version, the first start makes a database backup and migrates the roster so students can exist without face embeddings. The original attendance entries are preserved.
 
 Make a consistent backup before software updates and at least weekly:
 
