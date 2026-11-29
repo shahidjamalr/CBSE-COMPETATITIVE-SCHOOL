@@ -28,7 +28,7 @@ def connect(path):
             student_id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             class_name TEXT NOT NULL,
-            embedding BLOB NOT NULL,
+            embedding BLOB,
             created_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS attendance (
@@ -47,6 +47,27 @@ def connect(path):
             note TEXT NOT NULL
         );
     """)
+    column = next(row for row in db.execute("PRAGMA table_info(students)") if row[1] == "embedding")
+    if column[3]:
+        # Older installations required every student to have a face embedding.
+        # Save the original database before rebuilding that column as nullable.
+        stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
+        backup_database(db, path.parent / "backups" / f"before-roster-migration-{stamp}.db")
+        db.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with db:
+                db.execute("""CREATE TABLE students_new (
+                    student_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    class_name TEXT NOT NULL, embedding BLOB, created_at TEXT NOT NULL)""")
+                db.execute("""INSERT INTO students_new
+                    SELECT student_id, name, class_name, embedding, created_at FROM students""")
+                db.execute("DROP TABLE students")
+                db.execute("ALTER TABLE students_new RENAME TO students")
+        finally:
+            db.execute("PRAGMA foreign_keys = ON")
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            db.close()
+            raise RuntimeError("Roster migration detected a broken reference; restore the automatic backup")
     return db
 
 
@@ -65,12 +86,48 @@ def enroll(db, student_id, name, class_name, feature):
     for existing_id, _, _, existing in students(db):
         if existing.shape == embedding.shape and float(np.dot(embedding, existing)) >= 0.70:
             raise ValueError(f"Face looks like already enrolled student {existing_id}; review before continuing")
+    student_id, name, class_name = student_id.strip(), name.strip(), class_name.strip()
     with db:
-        db.execute(
-            "INSERT INTO students VALUES (?, ?, ?, ?, ?)",
-            (student_id.strip(), name.strip(), class_name.strip(),
-             embedding.tobytes(), datetime.now().astimezone().isoformat(timespec="seconds")),
-        )
+        existing = db.execute("SELECT embedding FROM students WHERE student_id=?", (student_id,)).fetchone()
+        if existing is None:
+            db.execute("INSERT INTO students VALUES (?, ?, ?, ?, ?)",
+                       (student_id, name, class_name, embedding.tobytes(),
+                        datetime.now().astimezone().isoformat(timespec="seconds")))
+        elif existing[0] is None:
+            roster_identity = db.execute("SELECT name, class_name FROM students WHERE student_id=?",
+                                         (student_id,)).fetchone()
+            if roster_identity != (name, class_name):
+                raise ValueError("Name and class must match the roster for this student ID")
+            db.execute("UPDATE students SET embedding=? WHERE student_id=?",
+                       (embedding.tobytes(), student_id))
+        else:
+            raise ValueError("This student ID already has a face enrollment")
+
+
+def add_student(db, student_id, name, class_name):
+    values = (student_id.strip(), name.strip(), class_name.strip())
+    if not all(values) or any(len(value) > limit for value, limit in zip(values, (60, 120, 60))):
+        raise ValueError("Student ID, name, and class are required within the length limits")
+    existing = db.execute("SELECT name, class_name FROM students WHERE student_id=?", (values[0],)).fetchone()
+    if existing:
+        if existing != values[1:]:
+            raise ValueError(f"Student ID {values[0]} already belongs to another roster entry")
+        return False
+    db.execute("INSERT INTO students VALUES (?, ?, ?, NULL, ?)",
+               (*values, datetime.now().astimezone().isoformat(timespec="seconds")))
+    return True
+
+
+def import_roster(db, rows):
+    """Import a complete CSV roster atomically, skipping identical existing rows."""
+    added = skipped = 0
+    with db:
+        for row in rows:
+            if add_student(db, row["student_id"], row["name"], row["class_name"]):
+                added += 1
+            else:
+                skipped += 1
+    return added, skipped
 
 
 def combine_samples(features, minimum_similarity=0.55):
@@ -106,7 +163,11 @@ def backup_database(db, destination):
 def students(db):
     return [(sid, name, class_name, np.frombuffer(blob, dtype=np.float32))
             for sid, name, class_name, blob in db.execute(
-                "SELECT student_id, name, class_name, embedding FROM students ORDER BY student_id")]
+                "SELECT student_id, name, class_name, embedding FROM students WHERE embedding IS NOT NULL ORDER BY student_id")]
+
+
+def roster_rows(db):
+    return db.execute("SELECT student_id, name, class_name, embedding IS NOT NULL FROM students ORDER BY class_name, name").fetchall()
 
 
 def identify(feature, roster, threshold=THRESHOLD, margin=0.05):
@@ -150,6 +211,19 @@ def correct_attendance(db, student_id, day, present, note):
             db.execute("DELETE FROM attendance WHERE student_id=? AND day=?", (student_id, day))
         db.execute("INSERT INTO audit(student_id, day, action, at, note) VALUES (?, ?, ?, ?, ?)",
                    (student_id, day, "present" if present else "absent", now, note.strip()))
+
+
+def manual_check_in(db, student_id, day=None):
+    """Record a supervised manual check-in without replacing an earlier mark."""
+    now = datetime.now().astimezone()
+    day = day or now.date().isoformat()
+    with db:
+        cursor = db.execute("INSERT OR IGNORE INTO attendance VALUES (?, ?, ?, ?)",
+                            (student_id, day, now.isoformat(timespec="seconds"), -1.0))
+        if cursor.rowcount:
+            db.execute("INSERT INTO audit(student_id, day, action, at, note) VALUES (?, ?, ?, ?, ?)",
+                       (student_id, day, "manual-present", now.isoformat(timespec="seconds"), "Staff check-in"))
+    return cursor.rowcount == 1
 
 
 class Vision:
