@@ -4,16 +4,15 @@ Maintain a school roster and attendance register, with optional webcam face enro
 
 ## Set up
 
-Python 3.10+ and a webcam are needed. From this folder:
+Python 3.10+ is needed. A webcam and the model files are needed when you turn on face enrollment and scanning. From this folder:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python download_models.py
 ```
 
-The model download is a one-time step; recognition runs offline afterward. The models come from the [OpenCV Zoo YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) projects. If the script cannot reach GitHub, download `face_detection_yunet_2023mar.onnx` and `face_recognition_sface_2021dec.onnx` from those pages and place them in `models/`.
+For camera features, run `python download_models.py` once. Recognition runs offline afterward. The models come from the [OpenCV Zoo YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) projects. If the script cannot reach GitHub, download `face_detection_yunet_2023mar.onnx` and `face_recognition_sface_2021dec.onnx` from those pages and place them in `models/`.
 
 ## School staff interface
 
