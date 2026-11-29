@@ -8,10 +8,14 @@ import numpy as np
 
 from attendance import (add_parent_contact, add_student, backup_database, combine_samples, connect,
                         correct_attendance, enroll, identify, import_roster,
-                        manual_check_in, mark, roster_rows, students)
+                        manual_check_in, mark, roster_rows, scan_camera, students)
 
 
 class AttendanceTests(unittest.TestCase):
+    def test_camera_scan_requires_liveness_verifier(self):
+        with self.assertRaisesRegex(RuntimeError, "liveness verifier"):
+            scan_camera(None, None, 0, 0.5)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.db = connect(Path(self.temp.name) / "test.db")
