@@ -13,7 +13,7 @@ import sqlite3
 from flask import Flask, Response, abort, jsonify, redirect, render_template_string, request, session, url_for
 import numpy as np
 
-from attendance import DEFAULT_DB, THRESHOLD, Vision, add_student, combine_samples, connect, correct_attendance, enroll, identify, import_roster, manual_check_in, mark, roster_rows, students
+from attendance import DEFAULT_DB, THRESHOLD, Vision, add_parent_contact, add_student, combine_samples, connect, correct_attendance, enroll, identify, import_roster, manual_check_in, mark, roster_rows, students
 
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -33,7 +33,8 @@ table{border-collapse:collapse;width:100%;overflow:auto}td,th{padding:9px;text-a
 </style></head><body><header><h1>CBSE Competitive School · Mohania</h1>
 {% if session.get('staff') %}<nav><a href="{{ url_for('home') }}">Dashboard</a>
 <a href="{{ url_for('enroll_page') }}">Students</a><a href="{{ url_for('scan_page') }}">Scan</a>
-<a href="{{ url_for('report_page') }}">Attendance</a><a href="{{ url_for('logout') }}">Log out</a></nav>{% endif %}
+<a href="{{ url_for('report_page') }}">Attendance</a><a href="{{ url_for('alerts_page') }}">Parent alerts</a>
+<a href="{{ url_for('logout') }}">Log out</a></nav>{% endif %}
 </header><main>{% if message %}<p class="{{ 'error' if error else 'notice' }}">{{ message }}</p>{% endif %}
 {{ content|safe }}</main></body></html>"""
 
@@ -44,8 +45,9 @@ LOGIN = """<section class="card"><h2>Staff sign in</h2><form method="post">
 HOME = """<section class="card"><h2>Today's attendance</h2>
 <p><strong>{{ total }}</strong> enrolled · <strong>{{ present }}</strong> present ·
 <strong>{{ total - present }}</strong> pending or absent</p>
-<p>1. Add the student roster. 2. Mark attendance manually or enroll faces with permission.
-3. Review and correct the daily attendance before using it.</p>
+<p><strong>{{ queued }}</strong> parent alerts queued for today (delivery not connected yet)</p>
+<p>1. Add the student roster and consented parent contacts. 2. Enroll faces with permission.
+3. The entrance camera records recognized arrivals automatically. Review the daily register afterward.</p>
 <p class="small">Face matching can make mistakes and a photo may fool the camera. Keep a manual option.</p></section>"""
 
 ENROLL = """<section class="card"><h2>Add students to the roster</h2>
@@ -70,6 +72,22 @@ ENROLL = """<section class="card"><h2>Add students to the roster</h2>
 <button type="button" onclick="startCamera()">Start camera</button>
 <button type="submit">Capture 3 samples and enroll</button></form>
 <video id="video" autoplay playsinline muted></video><p id="result" role="status"></p></section>
+<section class="card"><h2>Parent notification contacts</h2>
+<p>Add a parent or guardian number only after permission to receive arrival alerts is recorded.</p>
+<form method="post" action="{{ url_for('add_contact') }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Student <select name="student_id" required><option value="">Choose student</option>
+{% for sid, name, cls, _ in roster %}<option value="{{ sid }}">{{ name }} ({{ cls }}, {{ sid }})</option>{% endfor %}</select></label>
+<input name="label" required maxlength="50" placeholder="Mother / Father / Guardian">
+<input name="phone" required inputmode="tel" placeholder="10-digit mobile number">
+<label><input type="checkbox" name="consent" value="yes" required> Guardian agreed to attendance alerts</label>
+<button>Add contact</button></form>
+<div class="scroll"><table><tr><th>Student</th><th>Guardian</th><th>Phone</th><th>Action</th></tr>
+{% for id, sid, name, label, phone in contacts %}<tr><td>{{ name }} ({{ sid }})</td><td>{{ label }}</td>
+<td>••••{{ phone[-4:] }}</td><td><form method="post" action="{{ url_for('remove_contact') }}"
+onsubmit="return confirm('Remove this guardian and pending alerts?')">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="contact_id" value="{{ id }}">
+<button>Remove</button></form></td></tr>{% endfor %}</table></div></section>
 <section class="card scroll"><h2>Student roster</h2><table><tr><th>ID</th><th>Name</th><th>Class</th><th>Face</th><th>Action</th></tr>
 {% for sid, name, cls, has_face in roster %}<tr><td>{{ sid }}</td><td>{{ name }}</td><td>{{ cls }}</td>
 <td>{{ 'Enrolled' if has_face else 'Not enrolled' }}</td>
@@ -78,10 +96,10 @@ ENROLL = """<section class="card"><h2>Add students to the roster</h2>
 <button>Delete</button></form></td></tr>{% endfor %}</table></section>"""
 
 SCAN = """<section class="card"><h2>Live check-in · {{ today }}</h2>
-<p>Keep the camera at the attended school entrance. A match must appear in three scans.</p>
+<p>Place the camera at the school entrance. A match must appear in three scans before attendance and a parent alert are queued.</p>
 <button onclick="startCamera()">Start camera</button><button onclick="stopCamera()">Stop camera</button><br>
 <video id="video" autoplay playsinline muted></video><p id="result" role="status"></p>
-<p class="small">A face match is provisional. Review the attendance register after scanning.</p></section>"""
+<p class="small">Recognition can make mistakes; review the daily register and correct errors promptly.</p></section>"""
 
 REPORT = """<section class="card"><h2>Attendance register</h2>
 <form method="get"><label>Date <input name="day" type="date" value="{{ day }}"></label>
@@ -102,6 +120,15 @@ REPORT = """<section class="card"><h2>Attendance register</h2>
 <section class="card"><h3>Corrections log · {{ day }}</h3><div class="scroll"><table>
 <tr><th>Time</th><th>ID</th><th>Change</th><th>Reason</th></tr>
 {% for at, sid, action, note in audit %}<tr><td>{{ at }}</td><td>{{ sid }}</td><td>{{ action }}</td><td>{{ note }}</td></tr>{% endfor %}
+</table></div></section>"""
+
+ALERTS = """<section class="card"><h2>Parent arrival alerts · {{ day }}</h2>
+<p class="error">Delivery is not connected yet. Queued means saved locally; no message has reached a phone.</p>
+<form method="get"><label>Date <input name="day" type="date" value="{{ day }}"></label><button>View</button></form>
+<div class="scroll"><table><tr><th>Student</th><th>Guardian</th><th>Time</th><th>Status</th></tr>
+{% for name, cls, label, phone, marked_at, status in alerts %}
+<tr><td>{{ name }} ({{ cls }})</td><td>{{ label }} · ••••{{ phone[-4:] }}</td>
+<td>{{ marked_at[11:19] }}</td><td>{{ status }}</td></tr>{% endfor %}
 </table></div></section>"""
 
 CAMERA_JS = """<script>
@@ -255,14 +282,54 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
         with closing(connect(db_path)) as db:
             total = db.execute("SELECT COUNT(*) FROM students").fetchone()[0]
             present = db.execute("SELECT COUNT(*) FROM attendance WHERE day=?", (date.today().isoformat(),)).fetchone()[0]
-        return page(HOME, total=total, present=present)
+            queued = db.execute("SELECT COUNT(*) FROM notification_outbox WHERE day=? AND status='queued'",
+                                (date.today().isoformat(),)).fetchone()[0]
+        return page(HOME, total=total, present=present, queued=queued)
 
     @app.route("/enroll")
     @staff
     def enroll_page():
         with closing(connect(db_path)) as db:
             roster = roster_rows(db)
-        return page(ENROLL + CAMERA_JS, roster=roster)
+            contacts = db.execute("""SELECT p.id, p.student_id, s.name, p.label, p.phone
+                FROM parent_contacts p JOIN students s ON s.student_id=p.student_id
+                ORDER BY s.class_name, s.name, p.label""").fetchall()
+        return page(ENROLL + CAMERA_JS, roster=roster, contacts=contacts)
+
+    @app.route("/contacts/add", methods=["POST"])
+    @staff
+    def add_contact():
+        check_csrf()
+        try:
+            with closing(connect(db_path)) as db:
+                add_parent_contact(db, request.form.get("student_id", ""),
+                                   request.form.get("label", ""), request.form.get("phone", ""),
+                                   request.form.get("consent") == "yes")
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) else "Student missing or guardian number already added"
+            return redirect(url_for("enroll_page", message=message, error="1"))
+        return redirect(url_for("enroll_page", message="Guardian added for future arrival alerts"))
+
+    @app.route("/contacts/remove", methods=["POST"])
+    @staff
+    def remove_contact():
+        check_csrf()
+        with closing(connect(db_path)) as db:
+            with db:
+                db.execute("DELETE FROM parent_contacts WHERE id=?", (request.form.get("contact_id", ""),))
+        return redirect(url_for("enroll_page", message="Guardian contact removed"))
+
+    @app.route("/alerts")
+    @staff
+    def alerts_page():
+        day = valid_day(request.args.get("day", date.today().isoformat()))
+        with closing(connect(db_path)) as db:
+            alerts = db.execute("""SELECT s.name, s.class_name, p.label, p.phone,
+                o.marked_at, o.status FROM notification_outbox o
+                JOIN students s ON s.student_id=o.student_id
+                JOIN parent_contacts p ON p.id=o.contact_id
+                WHERE o.day=? ORDER BY o.id DESC""", (day,)).fetchall()
+        return page(ALERTS, day=day, alerts=alerts)
 
     @app.route("/roster-template.csv")
     @staff
