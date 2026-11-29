@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from attendance import (add_student, backup_database, combine_samples, connect,
+from attendance import (add_parent_contact, add_student, backup_database, combine_samples, connect,
                         correct_attendance, enroll, identify, import_roster,
                         manual_check_in, mark, roster_rows, students)
 
@@ -106,6 +106,22 @@ class AttendanceTests(unittest.TestCase):
             self.assertEqual(migrated.execute("SELECT COUNT(*) FROM attendance").fetchone()[0], 1)
             self.assertEqual(migrated.execute("SELECT COUNT(*) FROM students").fetchone()[0], 2)
         self.assertEqual(len(list((path.parent / "backups").glob("before-roster-migration-*.db"))), 1)
+
+    def test_parent_alerts_are_queued_once_and_canceled_on_correction(self):
+        add_student(self.db, "A1", "Asha", "10-A")
+        with self.assertRaisesRegex(ValueError, "consent"):
+            add_parent_contact(self.db, "A1", "Mother", "9876543210", False)
+        add_parent_contact(self.db, "A1", "Mother", "9876543210", True)
+        add_parent_contact(self.db, "A1", "Father", "+919876543211", True)
+        when = datetime(2026, 11, 29, 9, 0, tzinfo=timezone.utc)
+        self.assertTrue(mark(self.db, "A1", 0.8, when))
+        self.assertFalse(mark(self.db, "A1", 0.8, when))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM notification_outbox").fetchone()[0], 2)
+        correct_attendance(self.db, "A1", "2026-11-29", False, "Incorrect match")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM notification_outbox WHERE status='canceled'").fetchone()[0], 2)
+        self.assertTrue(manual_check_in(self.db, "A1", "2026-11-29"))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM notification_outbox WHERE status='queued'").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM notification_outbox").fetchone()[0], 2)
 
 
 if __name__ == "__main__":
