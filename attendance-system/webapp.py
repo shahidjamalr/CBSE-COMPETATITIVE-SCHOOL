@@ -47,8 +47,8 @@ HOME = """<section class="card"><h2>Today's attendance</h2>
 <strong>{{ total - present }}</strong> pending or absent</p>
 <p><strong>{{ queued }}</strong> parent alerts queued for today (delivery not connected yet)</p>
 <p>1. Add the student roster and consented parent contacts. 2. Enroll faces with permission.
-3. The entrance camera records recognized arrivals automatically. Review the daily register afterward.</p>
-<p class="small">Face matching can make mistakes and a photo may fool the camera. Keep a manual option.</p></section>"""
+3. Camera check-in is locked until a live-person verifier is installed and tested. Review the daily register afterward.</p>
+<p class="small">Face matching alone cannot prove a person is present. Keep a manual attendance option.</p></section>"""
 
 ENROLL = """<section class="card"><h2>Add students to the roster</h2>
 <form method="post" action="{{ url_for('add_roster_student') }}">
@@ -96,8 +96,10 @@ onsubmit="return confirm('Remove this guardian and pending alerts?')">
 <button>Delete</button></form></td></tr>{% endfor %}</table></section>"""
 
 SCAN = """<section class="card"><h2>Live check-in · {{ today }}</h2>
-<p>Place the camera at the school entrance. A match must appear in three scans before attendance and a parent alert are queued.</p>
-<button onclick="startCamera()">Start camera</button><button onclick="stopCamera()">Stop camera</button><br>
+<p>Place the camera at the school entrance. Recognition requires a tested live-person verifier before automatic attendance can start.</p>
+{% if not liveness_ready %}<p class="error">Camera attendance is locked while liveness verification is being developed and tested.</p>{% endif %}
+<button onclick="startCamera()" {{ 'disabled' if not liveness_ready else '' }}>Start camera</button>
+<button onclick="stopCamera()">Stop camera</button><br>
 <video id="video" autoplay playsinline muted></video><p id="result" role="status"></p>
 <p class="small">Recognition can make mistakes; review the daily register and correct errors promptly.</p></section>"""
 
@@ -164,7 +166,7 @@ window.addEventListener('pagehide',stopCamera);
 </script>"""
 
 
-def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
+def create_app(db_path=DEFAULT_DB, vision_factory=Vision, liveness_verifier=None):
     app = Flask(__name__)
     password = os.environ.get("ATTENDANCE_ADMIN_PASSWORD", "")
     if len(password) < 12:
@@ -378,7 +380,8 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
     @app.route("/scan")
     @staff
     def scan_page():
-        return page(SCAN + CAMERA_JS, today=date.today().isoformat())
+        return page(SCAN + CAMERA_JS, today=date.today().isoformat(),
+                    liveness_ready=liveness_verifier is not None)
 
     @app.route("/attendance")
     @staff
@@ -471,6 +474,8 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
     @staff
     def api_scan():
         check_csrf()
+        if liveness_verifier is None:
+            return jsonify(error="Camera attendance is locked until liveness verification is installed and tested"), 503
         _, frame = decode_image()
         key = session["key"]
         today = date.today().isoformat()
@@ -483,6 +488,8 @@ def create_app(db_path=DEFAULT_DB, vision_factory=Vision):
         with closing(connect(db_path)) as db:
             roster = students(db)
             for face in get_vision().faces(frame):
+                if not liveness_verifier.is_live(frame, face):
+                    continue
                 match = identify(get_vision().feature(frame, face), roster, THRESHOLD)
                 if match is None:
                     continue
