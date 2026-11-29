@@ -357,7 +357,9 @@ def enroll_camera(vision, index):
         cv.destroyAllWindows()
 
 
-def scan_camera(vision, db, index, threshold):
+def scan_camera(vision, db, index, threshold, liveness_verifier=None):
+    if liveness_verifier is None:
+        raise RuntimeError("Camera attendance is locked until a liveness verifier is installed and tested")
     cv = vision.cv
     roster = students(db)
     if not roster:
@@ -373,6 +375,8 @@ def scan_camera(vision, db, index, threshold):
             visible = set()
             preview = frame.copy()
             for face in vision.faces(frame):
+                if not liveness_verifier.is_live(frame, face):
+                    continue
                 match = identify(vision.feature(frame, face), roster, threshold)
                 x, y, w, h = map(int, face[:4])
                 label = "Unknown / uncertain"
