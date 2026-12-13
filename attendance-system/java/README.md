@@ -11,7 +11,7 @@ cd attendance-system/java
 sh run.sh
 ```
 
-Allow camera access if macOS prompts. Close the preview window to release the camera. If you have a second camera, try `sh run.sh 1`. If the camera fails to open, check System Settings → Privacy & Security → Camera for the app running Java and close other camera apps.
+Allow camera access if macOS prompts, then run `sh run.sh` again. OpenCV's first camera attempt can exit after requesting permission, before macOS finishes granting it. Close the preview window to release the camera. If you have a second camera, try `sh run.sh 1`. If the camera still fails to open, check System Settings → Privacy & Security → Camera for Terminal and close other camera apps.
 
 The launcher downloads [OpenCV Java 4.9.0-0](https://repo.maven.apache.org/maven2/org/openpnp/opencv/4.9.0-0/) and the [March 2023 YuNet model](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) once, checks SHA-256 and caches them locally. Allow about 110 MB for downloads. Later launches can run offline.
 
