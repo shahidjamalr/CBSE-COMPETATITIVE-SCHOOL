@@ -55,6 +55,8 @@ public class GatePreview {
         video.setPreferredSize(new Dimension(WIDTH + 32, 474));
         JPanel footer = new JPanel(new BorderLayout());
         JPanel controls = new JPanel();
+        footer.setBackground(new Color(16, 32, 52));
+        controls.setBackground(new Color(235, 239, 244));
         controls.add(new JLabel("Student ID / name:"));
         controls.add(studentId);
         controls.add(enroll);
