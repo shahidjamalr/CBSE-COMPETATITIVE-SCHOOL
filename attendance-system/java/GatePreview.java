@@ -15,11 +15,14 @@ import org.opencv.videoio.VideoCapture;
 /** Local camera preview. A detected face is never treated as attendance. */
 public class GatePreview {
     private static final int WIDTH = 800;
-    private final JFrame window = new JFrame("CBSE Competitive School • Camera preview");
-    private final JLabel video = new JLabel("Starting camera…", SwingConstants.CENTER);
-    private final JLabel stats = new JLabel("Waiting for the first frame");
+    private JFrame window;
+    private JLabel video;
+    private JLabel stats;
 
     private void showWindow() {
+        window = new JFrame("CBSE Competitive School • Camera preview");
+        video = new JLabel("Starting camera…", SwingConstants.CENTER);
+        stats = new JLabel("Waiting for the first frame");
         window.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
         window.getContentPane().setBackground(new Color(16, 32, 52));
         JLabel title = new JLabel("School gate   /   Face detection only");
@@ -53,15 +56,16 @@ public class GatePreview {
     }
 
     private void capture(int index) throws Exception {
-        FaceDetectorYN detector = FaceDetectorYN.create(".cache/yunet.onnx", "",
-                new Size(320, 320), 0.9f, 0.3f, 5000);
         VideoCapture camera = new VideoCapture();
         Mat frame = new Mat(), preview = new Mat(), faces = new Mat();
         try {
             if (!camera.open(index)) {
                 throw new IllegalStateException("Cannot open camera " + index +
-                        ". Check camera permission, close other camera apps or try another index.");
+                        ". Allow camera access for Terminal in System Settings > Privacy & Security > Camera, " +
+                        "close other camera apps, or try another index.");
             }
+            FaceDetectorYN detector = FaceDetectorYN.create(".cache/yunet.onnx", "",
+                    new Size(320, 320), 0.9f, 0.3f, 5000);
             SwingUtilities.invokeAndWait(this::showWindow);
             long since = System.nanoTime();
             int frames = 0;
@@ -108,15 +112,13 @@ public class GatePreview {
             frame.release();
             preview.release();
             faces.release();
-            SwingUtilities.invokeLater(window::dispose);
+            if (window != null) SwingUtilities.invokeLater(window::dispose);
         }
     }
 
     public static void main(String[] args) throws Exception {
         OpenCV.loadLocally();
         int cameraIndex = args.length == 0 ? 0 : Integer.parseInt(args[0]);
-        GatePreview[] app = new GatePreview[1];
-        SwingUtilities.invokeAndWait(() -> app[0] = new GatePreview());
-        app[0].capture(cameraIndex);
+        new GatePreview().capture(cameraIndex);
     }
 }
