@@ -1,6 +1,6 @@
-# School gate · Java camera preview
+# School gate · Java recognition preview
 
-This first Java milestone draws a green rectangle and five yellow landmarks on each detected face. It displays the number of faces in the current frame, preview FPS and YuNet inference time. Frames stay in memory. This preview does not identify students, verify liveness, record attendance or send messages.
+YuNet detects faces and five landmarks. SFace aligns each face and produces a 128-number vector (embedding). The preview compares normalized vectors using cosine similarity and shows `Possible: student ID` or `Unknown`. It displays the number of faces, preview FPS, and combined detection and matching time. It does not verify liveness, mark attendance, or send messages. A printed photo or screen can still produce a possible match.
 
 ## Run on macOS
 
@@ -13,12 +13,14 @@ sh run.sh
 
 Allow camera access if macOS prompts, then run `sh run.sh` again. OpenCV's first camera attempt can exit after requesting permission, before macOS finishes granting it. Close the preview window to release the camera. If you have a second camera, try `sh run.sh 1`. If the camera still fails to open, check System Settings → Privacy & Security → Camera for Terminal and close other camera apps.
 
-The launcher downloads [OpenCV Java 4.9.0-0](https://repo.maven.apache.org/maven2/org/openpnp/opencv/4.9.0-0/) and the [March 2023 YuNet model](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) once, checks SHA-256 and caches them locally. Allow about 110 MB for downloads. Later launches can run offline.
+For a local demo, enter your own ID or name in the box, face the camera alone in good light, and click **Enroll one face**. Wait for `Enrolled: ...` on the video. Step out, come back, and check for `Possible: ...`. Only one vector per ID is stored, so this is a learning prototype; do not enroll real students until the school has the required consent and data handling process. Use distinct IDs. The private biometric vectors are stored in `data/embeddings.bin`, excluded from Git, and replaced atomically when enrolling. Back up this file securely if you need to keep enrollments. Deleting the file clears the demo roster.
+
+The launcher downloads [OpenCV Java 4.9.0-0](https://repo.maven.apache.org/maven2/org/openpnp/opencv/4.9.0-0/), [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) once, checks SHA-256 and caches them locally. Allow about 150 MB for downloads. Later launches can run offline.
 
 ## Read the code
 
-Start in `GatePreview.java` at `capture`. The camera supplies one image per read. Resizing limits the work while preserving the image proportions. The detector processes the whole preview and returns one row per detection. In `drawFaces`, the first four values describe the box, the next ten locate the eyes, nose and mouth corners, and the last value is the confidence score.
+Start in `GatePreview.java` at `capture`. The camera supplies one image per read. Resizing limits the work while preserving the image proportions. The detector returns one row per face: four values for the box, ten for the five landmarks, and one confidence score. `alignCrop` uses those landmarks to make an aligned face image. `feature` produces the 128-number vector. The code divides it by its length (L2 normalization), takes a dot product against each stored normalized vector (cosine similarity), and compares the top two scores. `EmbeddingStore.java` saves vectors locally without SQL.
 
-FPS measures the preview loop over about a second. The millisecond timer covers only the call to YuNet. A face in a photograph can be detected too, which is why this preview never marks attendance.
+FPS measures the preview loop over about a second. The millisecond timer covers YuNet, SFace, and comparisons. The 0.363 similarity threshold comes from OpenCV Zoo's SFace demo; the extra 0.08 separation between the top two scores is a conservative prototype choice. Neither value is validated for the school's students. Recognition can be wrong even when a label appears, so this preview never marks attendance.
 
 YuNet reference — Wu, Peng and Yu (2023), [YuNet: A Tiny Millisecond-level Face Detector](https://doi.org/10.1007/s11633-023-1423-y).
