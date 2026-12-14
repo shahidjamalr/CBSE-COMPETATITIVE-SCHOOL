@@ -3,6 +3,7 @@ import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.*;
 import nu.pattern.OpenCV;
 import org.opencv.core.Mat;
@@ -24,10 +25,13 @@ public class GatePreview {
     private JFrame window;
     private JLabel video;
     private JLabel stats;
+    private JLabel challengeLabel;
     private JTextField rollField;
     private JTextField nameField;
     private record Enrollment(String roll, String name) {}
     private final AtomicReference<Enrollment> enrollRequest = new AtomicReference<>();
+    private final AtomicBoolean challengeRequest = new AtomicBoolean();
+    private final MovementChallenge challenge = new MovementChallenge();
     private final EmbeddingStore roster;
 
     private GatePreview() throws Exception { roster = new EmbeddingStore(); }
@@ -36,9 +40,12 @@ public class GatePreview {
         window = new JFrame("CBSE Competitive School • Recognition preview");
         video = new JLabel("Starting camera…", SwingConstants.CENTER);
         stats = new JLabel("Waiting for the first frame");
+        challengeLabel = new JLabel("Movement check not started", SwingConstants.CENTER);
         rollField = new JTextField(8);
         nameField = new JTextField(17);
         JButton enroll = new JButton("Enroll one face");
+        JButton check = new JButton("Start movement check");
+        check.addActionListener(event -> challengeRequest.set(true));
         enroll.addActionListener(event -> {
             String roll = rollField.getText().trim();
             String name = nameField.getText().trim();
@@ -51,12 +58,13 @@ public class GatePreview {
         window.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
         window.getContentPane().setBackground(new Color(16, 32, 52));
         JLabel title = new JLabel("School gate   /   Recognition preview only — no attendance");
-        for (JLabel label : new JLabel[]{title, stats, video}) {
+        for (JLabel label : new JLabel[]{title, stats, video, challengeLabel}) {
             label.setForeground(Color.WHITE);
             label.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
         }
         title.setFont(title.getFont().deriveFont(Font.BOLD, 18f));
         stats.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
+        challengeLabel.setFont(challengeLabel.getFont().deriveFont(Font.BOLD, 18f));
         video.setPreferredSize(new Dimension(WIDTH + 32, 474));
         JPanel footer = new JPanel(new BorderLayout());
         JPanel controls = new JPanel();
@@ -67,7 +75,9 @@ public class GatePreview {
         controls.add(new JLabel("Name:"));
         controls.add(nameField);
         controls.add(enroll);
+        controls.add(check);
         footer.add(controls, BorderLayout.NORTH);
+        footer.add(challengeLabel, BorderLayout.CENTER);
         footer.add(stats, BorderLayout.SOUTH);
         window.add(title, BorderLayout.NORTH);
         window.add(video, BorderLayout.CENTER);
@@ -159,9 +169,16 @@ public class GatePreview {
         return candidate;
     }
 
+    // Positive when the nose moves toward the right side of the camera image.
+    private static double noseOffset(float[] row) {
+        double eyes = Math.abs(row[6] - row[4]);
+        if (eyes < 12) return Double.NaN;
+        return (row[8] - (row[4] + row[6]) / 2.0) / eyes;
+    }
+
     private void capture(int index) throws Exception {
         VideoCapture camera = new VideoCapture();
-        Mat frame = new Mat(), preview = new Mat(), faces = new Mat();
+        Mat frame = new Mat(), preview = new Mat(), annotated = new Mat(), faces = new Mat();
         try {
             if (!camera.open(index)) {
                 throw new IllegalStateException("Cannot open camera " + index +
@@ -184,8 +201,11 @@ public class GatePreview {
                 detector.setInputSize(preview.size());
                 long start = System.nanoTime();
                 detector.detect(preview, faces);
+                preview.copyTo(annotated);
                 double milliseconds = (System.nanoTime() - start) / 1_000_000.0;
                 Enrollment request = enrollRequest.get();
+                String observedRoll = null;
+                double observedYaw = Double.NaN;
                 for (int i = 0; i < faces.rows(); i++) {
                     float[] row = new float[15];
                     faces.get(i, 0, row);
@@ -205,9 +225,19 @@ public class GatePreview {
                                 System.err.println("Could not save enrollment: " + e.getMessage());
                             }
                         }
-                        drawFace(preview, row, match, justEnrolled);
+                        if (faces.rows() == 1 && match != null) {
+                            observedRoll = match.roll();
+                            observedYaw = noseOffset(row);
+                        }
+                        drawFace(annotated, row, match, justEnrolled);
                     } finally { face.release(); }
                 }
+                long challengeNow = System.nanoTime();
+                if (challengeRequest.get() && faces.rows() == 1 && observedRoll != null
+                        && challenge.start(observedRoll, observedYaw, challengeNow)) {
+                    challengeRequest.set(false);
+                }
+                challenge.update(observedRoll, observedYaw, faces.rows() == 1, challengeNow);
 
                 frames++;
                 long now = System.nanoTime();
@@ -221,8 +251,11 @@ public class GatePreview {
                         faces.rows(), roster.entries().size(),
                         fps == 0 ? "…" : String.format(Locale.ROOT, "%.1f", fps), milliseconds,
                         enrollRequest.get() == null ? "" : "  |  Waiting for one clear face");
-                BufferedImage image = new BufferedImage(preview.cols(), preview.rows(), BufferedImage.TYPE_3BYTE_BGR);
-                preview.get(0, 0, ((DataBufferByte) image.getRaster().getDataBuffer()).getData());
+                String challengeStatus = challengeRequest.get()
+                        ? "Face camera alone for the movement check" : challenge.message();
+                MovementChallenge.State challengeState = challenge.state();
+                BufferedImage image = new BufferedImage(annotated.cols(), annotated.rows(), BufferedImage.TYPE_3BYTE_BGR);
+                annotated.get(0, 0, ((DataBufferByte) image.getRaster().getDataBuffer()).getData());
                 // Wait for the UI so slow rendering cannot queue up old camera frames.
                 SwingUtilities.invokeAndWait(() -> {
                     if (!window.isDisplayable()) return;
@@ -234,12 +267,17 @@ public class GatePreview {
                     video.setText(null);
                     video.setIcon(new ImageIcon(image));
                     stats.setText(status);
+                    challengeLabel.setText(challengeStatus);
+                    challengeLabel.setForeground(challengeState == MovementChallenge.State.PASSED
+                            ? new Color(140, 255, 140) : challengeState == MovementChallenge.State.FAILED
+                            ? new Color(255, 125, 125) : new Color(255, 218, 116));
                 });
             }
         } finally {
             camera.release();
             frame.release();
             preview.release();
+            annotated.release();
             faces.release();
             if (window != null) SwingUtilities.invokeLater(window::dispose);
         }
