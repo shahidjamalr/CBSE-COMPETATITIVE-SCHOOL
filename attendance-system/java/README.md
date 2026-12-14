@@ -1,28 +1,40 @@
-# School gate · Java recognition preview
+# Java camera + Flask / SQLite attendance prototype
 
-YuNet detects faces and five landmarks. SFace aligns each face and produces a 128-number vector (embedding). The preview compares normalized vectors using cosine similarity. A possible match shows a large green roll number and light green name; an unmatched face gets a red box and `UNKNOWN FACE` label. It displays the number of faces, preview FPS, and combined detection and matching time. Red means no sufficiently distinct match in the enrolled roster, not that the camera knows who was expected. It does not mark attendance or send messages. A printed photo or screen can still produce a possible match.
+YuNet detects faces and five landmarks. SFace aligns each face and creates a normalized 128-number embedding. Java sends embeddings to the Flask API. Flask compares them with embeddings stored in SQLite and returns a possible student match. Once that same match passes the camera-side head-turn and return challenge, Java asks Flask to record attendance. SQLite allows one attendance record per student per local date.
 
-## Run on macOS
+This is a learning prototype. The movement challenge is not validated anti-spoofing. The attendance endpoint trusts the local Java program's `movement_check` flag, which can be forged by another API client. Do not use this for official attendance or parent notifications.
 
-Install a JDK version 17 or newer. From the repository root run
+## Run the local Flask server
+
+Install Python 3.9 or newer. In one Terminal window, from the repository root:
+
+```sh
+cd attendance-system/server
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python app.py
+```
+
+The server binds to `127.0.0.1:5000`, so only this Mac can connect. Keep this Terminal window open.
+
+## Run the Java camera
+
+In a second Terminal window:
 
 ```sh
 cd attendance-system/java
 sh run.sh
 ```
 
-Allow camera access if macOS prompts, then run `sh run.sh` again. OpenCV's first camera attempt can exit after requesting permission, before macOS finishes granting it. Close the preview window to release the camera. If you have a second camera, try `sh run.sh 1`. If the camera still fails to open, check System Settings → Privacy & Security → Camera for Terminal and close other camera apps.
+Allow camera access if macOS asks. If the first launch exits after permission was granted, run `sh run.sh` again. If you have a second camera, use `sh run.sh 1`.
 
-For a local demo, enter your roll number and name in the separate boxes, face the camera alone in good light, and click **Enroll one face**. Wait for `Enrolled` on the video. Step out, come back, and check for `Possible match` with the same roll number and name. Only one vector per roll number is stored, so this is a learning prototype; do not enroll real students until the school has the required consent and data handling process. Use distinct roll numbers. The private biometric vectors and identifiers are stored in `data/embeddings.bin`, excluded from Git, and replaced atomically when enrolling. Existing enrollments made as `0001/name` are read as roll `0001` and name `name`; the file is upgraded on the next enrollment. Back up this file securely if you need to keep enrollments. Deleting the file clears the demo roster.
+## Try enrollment, match, and attendance
 
-For the next demonstration, click **Start movement check** while your recognized face is alone and facing forward. Follow the random LEFT or RIGHT instruction by turning your head until your nose moves toward that side of the screen, then return to the center. The code checks three consecutive frames for the turn and the return within eight seconds, while the same enrolled roll stays visible. A still photo is unlikely to satisfy the sequence, but moving a printed photo, replaying video, or manipulating the camera feed may pass. **This is an educational motion challenge, not validated liveness or presentation attack detection. A pass must never mark a student present or notify parents.** A production gate needs tested anti-spoofing, calibrated matching and an exception process before automated attendance.
+Enter a roll number and name, face the camera alone in good light, and click **Enroll one face**. The embedding is sent to Flask and stored in the server's `attendance.sqlite3`. The preview asks Flask for matches about twice per second. Click **Start movement check** when the enrolled face is recognized, then follow the random turn direction and return to center. When the same roll completes the challenge, Flask records the daily attendance and the result appears in the preview. Repeating it that day returns `already_marked` instead of making a duplicate.
 
-The launcher downloads [OpenCV Java 4.9.0-0](https://repo.maven.apache.org/maven2/org/openpnp/opencv/4.9.0-0/), [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) once, checks SHA-256 and caches them locally. Allow about 150 MB for downloads. Later launches can run offline.
+Use only your own face for this demo. Student names, roll numbers, embeddings, and attendance are sensitive. The database is ignored by Git; do not commit or share it. Before deployment, the system needs authentication, HTTPS, server-verified challenge sessions, a tested anti-spoofing method, threshold evaluation, access controls, consent, retention and deletion rules, and secure backups.
 
-## Read the code
+## Implementation notes
 
-Start in `GatePreview.java` at `capture`. The camera supplies one image per read. Resizing limits the work while preserving the image proportions. The detector returns one row per face: four values for the box, ten for the five landmarks, and one confidence score. `alignCrop` uses those landmarks to make an aligned face image. `feature` produces the 128-number vector. The code divides it by its length (L2 normalization), takes a dot product against each stored normalized vector (cosine similarity), and compares the top two scores. `EmbeddingStore.java` saves vectors locally without SQL.
-
-FPS measures the preview loop over about a second. The millisecond timer covers YuNet, SFace, and comparisons. The 0.363 similarity threshold comes from OpenCV Zoo's SFace demo; the extra 0.08 separation between the top two scores is a conservative prototype choice. Neither value is validated for the school's students. Recognition can be wrong even when a label appears, so this preview never marks attendance.
-
-YuNet reference — Wu, Peng and Yu (2023), [YuNet: A Tiny Millisecond-level Face Detector](https://doi.org/10.1007/s11633-023-1423-y).
+`GatePreview.java` captures frames, runs YuNet/SFace, and sends enrollment/match requests. `AttendanceApi.java` implements the JSON HTTP client. `MovementChallenge.java` checks the demonstration head motion. `server/app.py` validates embeddings, does cosine matching, and writes attendance using SQLite transactions and a unique `(roll, date)` constraint. The match threshold and margin are starting values and need real evaluation before any operational use.
