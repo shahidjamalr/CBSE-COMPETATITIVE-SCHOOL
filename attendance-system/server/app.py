@@ -8,7 +8,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from flask import Flask, jsonify, request, Response
+from flask import Flask, jsonify, request, Response, render_template_string
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("ATTENDANCE_DB", APP_DIR / "attendance.sqlite3"))
@@ -164,6 +164,42 @@ def attendance_csv():
     response = Response("\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8")
     response.headers["Content-Disposition"] = f'attachment; filename="attendance-{day}.csv"'
     return response
+
+
+@app.get("/reports/attendance")
+def attendance_report_page():
+    day = request.args.get("date", date.today().isoformat())
+    try:
+        parsed_day = date.fromisoformat(day)
+        if parsed_day.isoformat() != day:
+            raise ValueError("date must use YYYY-MM-DD format")
+    except (TypeError, ValueError):
+        return "Invalid date. Use YYYY-MM-DD.", 400
+
+    with connect() as con:
+        rows = con.execute("""SELECT s.roll, s.name,
+                CASE WHEN a.roll IS NULL THEN 'Absent' ELSE 'Present' END AS status,
+                COALESCE(a.marked_at, '') AS marked_at
+            FROM students s
+            LEFT JOIN attendance a ON a.roll=s.roll AND a.attendance_date=?
+            ORDER BY s.roll""", (day,)).fetchall()
+    present = sum(row["status"] == "Present" for row in rows)
+    return render_template_string("""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Attendance report</title><style>
+body{font:16px system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;background:#fffaf3;color:#27231f}
+h1{color:#8b2e24}form,.summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0}
+button,a.button{border:0;border-radius:8px;background:#8b2e24;color:white;padding:10px 14px;text-decoration:none;font:inherit;cursor:pointer}
+table{width:100%;border-collapse:collapse;background:white}th,td{text-align:left;padding:11px;border-bottom:1px solid #eadfd5}
+.present{color:#18743b;font-weight:700}.absent{color:#a32b29;font-weight:700}.summary{font-weight:700}
+</style></head><body><h1>Attendance report</h1>
+<form method="get"><label for="date">Select date:</label><input id="date" name="date" type="date" value="{{ day }}" required>
+<button type="submit">Show report</button><a class="button" href="{{ url_for('attendance_csv', date=day) }}">Download CSV</a></form>
+<div class="summary">{{ present }} Present · {{ absent }} Absent · {{ total }} Students · {{ day }}</div>
+<table><thead><tr><th>Roll number</th><th>Name</th><th>Status</th><th>Marked at</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.roll }}</td><td>{{ row.name }}</td><td class="{{ 'present' if row.status == 'Present' else 'absent' }}">{{ row.status }}</td><td>{{ row.marked_at or '—' }}</td></tr>
+{% else %}<tr><td colspan="4">No students are enrolled yet.</td></tr>{% endfor %}
+</tbody></table></body></html>""", day=day, rows=rows, present=present, absent=len(rows)-present, total=len(rows))
 
 
 @app.errorhandler(413)
