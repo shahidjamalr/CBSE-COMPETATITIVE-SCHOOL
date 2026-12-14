@@ -19,4 +19,6 @@ sh run.sh
 
 Stop Flask by returning to its Terminal window and pressing **Control+C**. Health check: `http://127.0.0.1:5000/health`.
 
+Download the roster attendance report for today at `http://127.0.0.1:5000/api/reports/attendance.csv`. To request a date, append `?date=YYYY-MM-DD`, for example `http://127.0.0.1:5000/api/reports/attendance.csv?date=2026-12-14`. The CSV includes every enrolled student with Present/Absent status and the check-in time when present.
+
 The Java preview sends vectors to `/api/students/enroll` and `/api/matches`. After the same recognized roll completes the camera-side head-turn challenge, it posts to `/api/attendance`; SQLite permits one entry per student per local date. Student names, roll numbers, embeddings, and attendance remain in the local ignored `attendance.sqlite3` file. Do not commit or share that file. The attendance endpoint trusts the local Java client, so its movement-check flag can be forged. A deployed system needs HTTPS, authentication, server-verified challenge sessions, access control, encrypted backups, retention rules, consent, monitoring, and tested matching and presentation-attack detection. This prototype must not be used for official attendance or parent alerts.
