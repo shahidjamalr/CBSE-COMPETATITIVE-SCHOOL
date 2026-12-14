@@ -16,7 +16,11 @@ public final class AttendanceApi {
         HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/health"))
                 .timeout(Duration.ofSeconds(2)).GET().build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) throw new IllegalStateException("Flask health check failed");
+        if (response.statusCode() != 200)
+            throw new IllegalStateException("Health check returned HTTP " + response.statusCode() + ": " + shortBody(response.body()));
+        String service = jsonStringField(response.body(), "service");
+        if (!"ccs-face-attendance-api".equals(service))
+            throw new IllegalStateException("Port 5000 is serving a different or outdated Flask app; expected ccs-face-attendance-api");
         Matcher m = Pattern.compile("\\\"enrolled_students\\\"\\s*:\\s*(\\d+)").matcher(response.body());
         if (!m.find()) throw new IllegalStateException("invalid health response");
         return Integer.parseInt(m.group(1));
@@ -61,7 +65,12 @@ public final class AttendanceApi {
 
     private static String error(String body, int status) {
         Matcher m = Pattern.compile("\\\"error\\\"\\s*:\\s*\\\"([^\\\"]*)\\\"").matcher(body);
-        return m.find() ? m.group(1) : "API request failed (HTTP " + status + ")";
+        return "API request failed (HTTP " + status + "): " + (m.find() ? unescape(m.group(1)) : shortBody(body));
+    }
+
+    private static String shortBody(String body) {
+        String compact = body == null ? "" : body.replaceAll("\\s+", " ").trim();
+        return compact.length() <= 240 ? compact : compact.substring(0, 240) + "…";
     }
 
     private static String jsonStringField(String object, String field) {
