@@ -4,30 +4,38 @@ YuNet detects faces and five landmarks. SFace aligns each face and creates a nor
 
 This is a learning prototype. The movement challenge is not validated anti-spoofing. The attendance endpoint trusts the local Java program's `movement_check` flag, which can be forged by another API client. Do not use this for official attendance or parent notifications.
 
-## Run the local Flask server
+## Start Flask in Terminal window 1
 
-Install Python 3.9 or newer. In one Terminal window, from the repository root:
+Open Terminal and run these commands one at a time. The final command starts Flask in the foreground and keeps this window busy; **do not paste the Java commands into this window**. Leave it open while the camera app is running.
 
 ```sh
 cd attendance-system/server
-python3 -m venv .venv
+python3 -m venv .venv   # first setup only
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt   # first setup only
 python app.py
 ```
 
-The server binds to `127.0.0.1:5000`, so only this Mac can connect. Keep this Terminal window open.
-
-## Run the Java camera
-
-In a second Terminal window:
+If `.venv` and Flask are already set up, the next time you only need:
 
 ```sh
-cd attendance-system/java
+cd "/Users/shahidjamal/Documents/Codex/2026-11-28/new-chat/face-attendance/server"
+source .venv/bin/activate
+python app.py
+```
+
+Wait until Terminal displays `Running on http://127.0.0.1:5000`. Flask is now running and does not return to the shell prompt. That is expected. It binds to this Mac only.
+
+## Start Java in Terminal window 2
+
+Open a **new Terminal window** with **Shell → New Window** or press **⌘N**. A new tab also works with **⌘T**. Keep Flask running in window 1. In the new window, run:
+
+```sh
+cd "/Users/shahidjamal/Documents/Codex/2026-11-28/new-chat/face-attendance/java"
 sh run.sh
 ```
 
-Allow camera access if macOS asks. If the first launch exits after permission was granted, run `sh run.sh` again. If you have a second camera, use `sh run.sh 1`.
+Allow camera access if macOS asks. If the first launch exits after permission was granted, run `sh run.sh` again in window 2. If you have a second camera, use `sh run.sh 1` there. To stop the server, click window 1 and press **Control+C**. To stop the camera, close its preview window.
 
 ## Try enrollment, match, and attendance
 
