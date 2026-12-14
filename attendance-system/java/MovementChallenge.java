@@ -11,6 +11,7 @@ public final class MovementChallenge {
     private long startedAt;
 
     public State state() { return state; }
+    public String roll() { return roll; }
 
     public boolean start(String matchedRoll, double yaw, long now) {
         if (matchedRoll == null || !Double.isFinite(yaw) || Math.abs(yaw) > 0.15) return false;
