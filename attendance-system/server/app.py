@@ -64,7 +64,8 @@ def validate_vector(value):
 def health():
     with connect() as con:
         count = con.execute("SELECT COUNT(*) FROM students").fetchone()[0]
-    return jsonify(status="ok", enrolled_students=count, attendance_enabled=True)
+    return jsonify(service="ccs-face-attendance-api", api_version=1,
+                   status="ok", enrolled_students=count, attendance_enabled=True)
 
 
 @app.post("/api/students/enroll")
