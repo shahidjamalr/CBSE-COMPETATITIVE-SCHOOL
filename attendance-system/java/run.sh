@@ -21,5 +21,5 @@ fetch() {
 fetch .cache/opencv.jar https://repo.maven.apache.org/maven2/org/openpnp/opencv/4.9.0-0/opencv-4.9.0-0.jar 17823d249cb8ba18bc3cdb878db84936694d1cfaeac0f95517e320c8a8c458d9
 fetch .cache/yunet.onnx https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
 fetch .cache/sface.onnx https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
-javac --release 17 -encoding UTF-8 -cp .cache/opencv.jar -d .cache GatePreview.java EmbeddingStore.java
+javac --release 17 -encoding UTF-8 -cp .cache/opencv.jar -d .cache GatePreview.java EmbeddingStore.java MovementChallenge.java
 exec java --enable-native-access=ALL-UNNAMED -cp .cache/opencv.jar:.cache GatePreview "$@"
