@@ -20,8 +20,6 @@ import org.opencv.videoio.VideoCapture;
 public class GatePreview {
     private static final int WIDTH = 800;
     // OpenCV Zoo's demo starting point, not calibrated for a school population.
-    private static final double COSINE_THRESHOLD = 0.363;
-    private static final double MIN_GAP = 0.08;
     private JFrame window;
     private JLabel video;
     private JLabel stats;
@@ -32,9 +30,12 @@ public class GatePreview {
     private final AtomicReference<Enrollment> enrollRequest = new AtomicReference<>();
     private final AtomicBoolean challengeRequest = new AtomicBoolean();
     private final MovementChallenge challenge = new MovementChallenge();
-    private final EmbeddingStore roster;
+    private final AttendanceApi api;
+    private int enrolledCount;
+    private String apiStatus = "API: connecting";
+    private String attendanceStatus = "";
 
-    private GatePreview() throws Exception { roster = new EmbeddingStore(); }
+    private GatePreview(String apiUrl) { api = new AttendanceApi(apiUrl); }
 
     private void showWindow() {
         window = new JFrame("CBSE Competitive School • Recognition preview");
@@ -57,7 +58,7 @@ public class GatePreview {
         });
         window.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
         window.getContentPane().setBackground(new Color(16, 32, 52));
-        JLabel title = new JLabel("School gate   /   Recognition preview only — no attendance");
+        JLabel title = new JLabel("School gate   /   Camera match + attendance demo");
         for (JLabel label : new JLabel[]{title, stats, video, challengeLabel}) {
             label.setForeground(Color.WHITE);
             label.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
@@ -87,7 +88,7 @@ public class GatePreview {
         window.setVisible(true);
     }
 
-    private static void drawFace(Mat image, float[] row, EmbeddingStore.Student student, boolean enrolled) {
+    private static void drawFace(Mat image, float[] row, AttendanceApi.Match student, boolean enrolled) {
         // Each row contains x, y, width, height, five (x,y) landmarks and a score.
         Point start = new Point(row[0], row[1]);
         Point end = new Point(row[0] + row[2], row[1] + row[3]);
@@ -154,21 +155,6 @@ public class GatePreview {
         }
     }
 
-    private EmbeddingStore.Student possibleMatch(float[] vector) {
-        double best = -1, second = -1;
-        EmbeddingStore.Student candidate = null;
-        for (EmbeddingStore.Student student : roster.entries().values()) {
-            double score = 0;
-            float[] saved = student.vector();
-            for (int i = 0; i < vector.length; i++) score += (double) vector[i] * saved[i];
-            if (score > best) { second = best; best = score; candidate = student; }
-            else if (score > second) second = score;
-        }
-        if (candidate == null || best < COSINE_THRESHOLD || (second >= 0 && best - second < MIN_GAP))
-            return null;
-        return candidate;
-    }
-
     // Positive when the nose moves toward the right side of the camera image.
     private static double noseOffset(float[] row) {
         double eyes = Math.abs(row[6] - row[4]);
@@ -188,10 +174,15 @@ public class GatePreview {
             FaceDetectorYN detector = FaceDetectorYN.create(".cache/yunet.onnx", "",
                     new Size(320, 320), 0.9f, 0.3f, 5000);
             FaceRecognizerSF recognizer = FaceRecognizerSF.create(".cache/sface.onnx", "");
+            try { enrolledCount = api.health(); apiStatus = "Flask/SQLite connected"; }
+            catch (Exception e) { apiStatus = "API offline — start Flask server"; }
             SwingUtilities.invokeAndWait(this::showWindow);
             long since = System.nanoTime();
+            long lastMatchRequest = 0;
             int frames = 0;
             double fps = 0;
+            AttendanceApi.Match cachedMatch = null;
+            MovementChallenge.State previousChallengeState = challenge.state();
             while (window.isDisplayable()) {
                 if (!camera.read(frame) || frame.empty()) {
                     throw new IllegalStateException("Camera stopped providing frames. Reconnect and restart.");
@@ -206,24 +197,41 @@ public class GatePreview {
                 Enrollment request = enrollRequest.get();
                 String observedRoll = null;
                 double observedYaw = Double.NaN;
+                String enrollmentResult = "";
                 for (int i = 0; i < faces.rows(); i++) {
                     float[] row = new float[15];
                     faces.get(i, 0, row);
                     Mat face = faces.row(i);
                     try {
                         float[] vector = embedding(recognizer, preview, face);
-                        EmbeddingStore.Student match = possibleMatch(vector);
+                        AttendanceApi.Match match = null;
                         boolean justEnrolled = false;
                         if (request != null && faces.rows() == 1 && row[14] >= 0.95f
                                 && row[2] >= 100 && row[3] >= 100
                                 && enrollRequest.compareAndSet(request, null)) {
                             try {
-                                roster.add(request.roll(), request.name(), vector);
-                                match = roster.entries().get(request.roll());
+                                api.enroll(request.roll(), request.name(), vector);
+                                match = new AttendanceApi.Match(request.roll(), request.name());
                                 justEnrolled = true;
+                                enrolledCount++;
+                                enrollmentResult = "Enrolled roll " + request.roll() + " in Flask/SQLite";
                             } catch (Exception e) {
+                                enrollmentResult = "Enrollment failed: " + e.getMessage();
                                 System.err.println("Could not save enrollment: " + e.getMessage());
                             }
+                        } else if (faces.rows() == 1) {
+                            long requestNow = System.nanoTime();
+                            if (requestNow - lastMatchRequest >= 500_000_000L) {
+                                lastMatchRequest = requestNow;
+                                try {
+                                    cachedMatch = api.match(vector);
+                                    apiStatus = "API connected";
+                                } catch (Exception e) {
+                                    cachedMatch = null;
+                                    apiStatus = "API error: " + e.getMessage();
+                                }
+                            }
+                            if (cachedMatch != null) match = cachedMatch;
                         }
                         if (faces.rows() == 1 && match != null) {
                             observedRoll = match.roll();
@@ -238,6 +246,18 @@ public class GatePreview {
                     challengeRequest.set(false);
                 }
                 challenge.update(observedRoll, observedYaw, faces.rows() == 1, challengeNow);
+                MovementChallenge.State currentChallengeState = challenge.state();
+                if (currentChallengeState == MovementChallenge.State.PASSED
+                        && previousChallengeState != MovementChallenge.State.PASSED) {
+                    try {
+                        attendanceStatus = "Attendance: " + api.recordAttendance(challenge.roll());
+                    } catch (Exception e) {
+                        attendanceStatus = "Attendance API error: " + e.getMessage();
+                    }
+                }
+                if (currentChallengeState == MovementChallenge.State.TURN
+                        && previousChallengeState != MovementChallenge.State.TURN) attendanceStatus = "";
+                previousChallengeState = currentChallengeState;
 
                 frames++;
                 long now = System.nanoTime();
@@ -247,10 +267,11 @@ public class GatePreview {
                     since = now;
                 }
                 String status = String.format(Locale.ROOT,
-                        "Faces %d  |  Enrolled %d  |  Preview %s FPS  |  Detection + matching %.1f ms%s",
-                        faces.rows(), roster.entries().size(),
+                        "Faces %d  |  Enrolled %d  |  Preview %s FPS  |  CV %.1f ms  |  %s%s%s",
+                        faces.rows(), enrolledCount,
                         fps == 0 ? "…" : String.format(Locale.ROOT, "%.1f", fps), milliseconds,
-                        enrollRequest.get() == null ? "" : "  |  Waiting for one clear face");
+                        apiStatus, enrollmentResult.isEmpty() ? "" : "  |  " + enrollmentResult,
+                        attendanceStatus.isEmpty() ? "" : "  |  " + attendanceStatus);
                 String challengeStatus = challengeRequest.get()
                         ? "Face camera alone for the movement check" : challenge.message();
                 MovementChallenge.State challengeState = challenge.state();
@@ -286,6 +307,7 @@ public class GatePreview {
     public static void main(String[] args) throws Exception {
         OpenCV.loadLocally();
         int cameraIndex = args.length == 0 ? 0 : Integer.parseInt(args[0]);
-        new GatePreview().capture(cameraIndex);
+        String apiUrl = args.length > 1 ? args[1] : "http://127.0.0.1:5000";
+        new GatePreview(apiUrl).capture(cameraIndex);
     }
 }
