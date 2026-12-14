@@ -1,11 +1,14 @@
 """Local Flask prototype for storing and comparing SFace embeddings."""
 import json
+import csv
+import io
 import math
 import os
 import sqlite3
+from datetime import date
 from pathlib import Path
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, Response
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("ATTENDANCE_DB", APP_DIR / "attendance.sqlite3"))
@@ -133,6 +136,34 @@ def record_attendance():
                        time=row["marked_at"])
     return jsonify(status="present", roll=row["roll"], date=row["attendance_date"],
                    time=row["marked_at"]), 201
+
+
+@app.get("/api/reports/attendance.csv")
+def attendance_csv():
+    day = request.args.get("date", date.today().isoformat())
+    try:
+        parsed_day = date.fromisoformat(day)
+        if parsed_day.isoformat() != day:
+            raise ValueError("date must use YYYY-MM-DD format")
+    except (TypeError, ValueError):
+        return jsonify(error="date must use YYYY-MM-DD format"), 400
+
+    with connect() as con:
+        rows = con.execute("""SELECT s.roll, s.name,
+                CASE WHEN a.roll IS NULL THEN 'Absent' ELSE 'Present' END AS status,
+                COALESCE(a.marked_at, '') AS marked_at
+            FROM students s
+            LEFT JOIN attendance a ON a.roll=s.roll AND a.attendance_date=?
+            ORDER BY s.roll""", (day,)).fetchall()
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["roll_number", "student_name", "status", "marked_at", "date"])
+    for row in rows:
+        writer.writerow([row["roll"], row["name"], row["status"], row["marked_at"], day])
+    response = Response("\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8")
+    response.headers["Content-Disposition"] = f'attachment; filename="attendance-{day}.csv"'
+    return response
 
 
 @app.errorhandler(413)
