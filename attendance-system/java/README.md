@@ -37,6 +37,17 @@ sh run.sh
 
 Allow camera access if macOS asks. If the first launch exits after permission was granted, run `sh run.sh` again in window 2. If you have a second camera, use `sh run.sh 1` there. To stop the server, click window 1 and press **Control+C**. To stop the camera, close its preview window.
 
+## Troubleshooting
+
+- **Flask does not start or `/health` is unreachable:** check Terminal window 1 for an error. Make sure the virtual environment is active (`source .venv/bin/activate`) and dependencies are installed (`python -m pip install -r requirements.txt`). Start Flask with `python app.py` and wait for `Running on http://127.0.0.1:5000`. Open `http://127.0.0.1:5000/health` in a browser on the same Mac; it should show JSON with `"status":"ok"`.
+- **Java reports that the API is offline or cannot connect:** check that Flask is still running in window 1 and that it says `127.0.0.1:5000`. Leave it open. Close and restart Java with `sh run.sh` after Flask is reachable.
+- **Flask is running but Java still cannot connect:** in Terminal window 2, run `curl http://127.0.0.1:5000/health`. If curl fails, restart Flask in window 1. If curl succeeds, check Java is using the default URL. A custom URL can be passed as the second argument: `sh run.sh 0 http://127.0.0.1:5000`.
+- **Enrollment says the roll is already enrolled:** choose a different test roll. Enrollments and attendance are in `server/attendance.sqlite3`; deleting this file resets the demo and removes all those records.
+- **Camera fails to open:** check macOS **System Settings → Privacy & Security → Camera** for Terminal permission, close other camera apps, and restart Java. If permission was just granted, run `sh run.sh` again.
+- **Attendance says already marked:** the database allows one attendance record per roll number per local date. Use a different test roll or test another day.
+
+Keep this prototype on the same Mac. Its API has no authentication, and the Java client reports its own movement-check result.
+
 ## Try enrollment, match, and attendance
 
 Enter a roll number and name, face the camera alone in good light, and click **Enroll one face**. The embedding is sent to Flask and stored in the server's `attendance.sqlite3`. The preview asks Flask for matches about twice per second. Click **Start movement check** when the enrolled face is recognized, then follow the random turn direction and return to center. When the same roll completes the challenge, Flask records the daily attendance and the result appears in the preview. Repeating it that day returns `already_marked` instead of making a duplicate.
