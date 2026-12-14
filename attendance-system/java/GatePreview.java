@@ -2,7 +2,6 @@ import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.*;
 import nu.pattern.OpenCV;
@@ -25,8 +24,10 @@ public class GatePreview {
     private JFrame window;
     private JLabel video;
     private JLabel stats;
-    private JTextField studentId;
-    private final AtomicReference<String> enrollRequest = new AtomicReference<>();
+    private JTextField rollField;
+    private JTextField nameField;
+    private record Enrollment(String roll, String name) {}
+    private final AtomicReference<Enrollment> enrollRequest = new AtomicReference<>();
     private final EmbeddingStore roster;
 
     private GatePreview() throws Exception { roster = new EmbeddingStore(); }
@@ -35,13 +36,17 @@ public class GatePreview {
         window = new JFrame("CBSE Competitive School • Recognition preview");
         video = new JLabel("Starting camera…", SwingConstants.CENTER);
         stats = new JLabel("Waiting for the first frame");
-        studentId = new JTextField(18);
+        rollField = new JTextField(8);
+        nameField = new JTextField(17);
         JButton enroll = new JButton("Enroll one face");
         enroll.addActionListener(event -> {
-            String id = studentId.getText().trim();
-            if (id.isEmpty()) { stats.setText("Enter a student ID or name first."); return; }
-            enrollRequest.set(id);
-            stats.setText("Enrollment requested for " + id + "; face the camera alone.");
+            String roll = rollField.getText().trim();
+            String name = nameField.getText().trim();
+            if (roll.isEmpty() || name.isEmpty()) {
+                stats.setText("Enter both roll number and name first."); return;
+            }
+            enrollRequest.set(new Enrollment(roll, name));
+            stats.setText("Enrollment requested for roll " + roll + "; face the camera alone.");
         });
         window.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
         window.getContentPane().setBackground(new Color(16, 32, 52));
@@ -57,8 +62,10 @@ public class GatePreview {
         JPanel controls = new JPanel();
         footer.setBackground(new Color(16, 32, 52));
         controls.setBackground(new Color(235, 239, 244));
-        controls.add(new JLabel("Student ID / name:"));
-        controls.add(studentId);
+        controls.add(new JLabel("Roll number:"));
+        controls.add(rollField);
+        controls.add(new JLabel("Name:"));
+        controls.add(nameField);
         controls.add(enroll);
         footer.add(controls, BorderLayout.NORTH);
         footer.add(stats, BorderLayout.SOUTH);
@@ -70,16 +77,50 @@ public class GatePreview {
         window.setVisible(true);
     }
 
-    private static void drawFace(Mat image, float[] row, String label) {
+    private static void drawFace(Mat image, float[] row, EmbeddingStore.Student student, boolean enrolled) {
         // Each row contains x, y, width, height, five (x,y) landmarks and a score.
         Point start = new Point(row[0], row[1]);
         Point end = new Point(row[0] + row[2], row[1] + row[3]);
-        Imgproc.rectangle(image, start, end, new Scalar(147, 230, 64), 2);
+        boolean known = student != null;
+        // OpenCV's Scalar is BGR: green for a possible match, red for unknown.
+        Imgproc.rectangle(image, start, end, known ? new Scalar(70, 220, 50) : new Scalar(40, 50, 235), 3);
         for (int j = 4; j < 14; j += 2) {
             Imgproc.circle(image, new Point(row[j], row[j+1]), 3, new Scalar(0, 205, 255), -1);
         }
-        Imgproc.putText(image, label, new Point(Math.max(0, row[0]), Math.max(22, row[1] - 8)),
-                Imgproc.FONT_HERSHEY_SIMPLEX, 0.65, new Scalar(255, 255, 255), 2);
+        double x = Math.max(8, Math.min(row[0], image.cols() - 370));
+        double top = row[1] >= 112 ? row[1] - 104 : row[1] + 8;
+        int width = Math.max(210, Math.min(370, image.cols() - (int) x - 8));
+        Imgproc.rectangle(image, new Point(x - 5, top - 3), new Point(x + width, top + (known ? 89 : 42)),
+                new Scalar(18, 28, 20), -1);
+        if (known) {
+            putLabel(image, enrolled ? "ENROLLED" : "POSSIBLE MATCH", x + 6, top + 19,
+                    0.52, new Scalar(185, 230, 185), 1);
+            putLabel(image, "ROLL " + student.roll(), x + 6, top + 51,
+                    0.95, new Scalar(75, 255, 70), 2);
+            putLabel(image, student.name(), x + 6, top + 78,
+                    0.72, new Scalar(165, 255, 165), 2);
+        } else {
+            putLabel(image, "UNKNOWN FACE", x + 6, top + 30,
+                    0.82, new Scalar(60, 70, 255), 2);
+        }
+    }
+
+    private static void putLabel(Mat image, String text, double x, double y, double scale,
+                                 Scalar color, int thickness) {
+        int maxWidth = Math.max(40, image.cols() - (int) x - 10);
+        String original = text;
+        if (Imgproc.getTextSize(text, Imgproc.FONT_HERSHEY_SIMPLEX,
+                scale, thickness, new int[1]).width > maxWidth) {
+            while (!text.isEmpty() && Imgproc.getTextSize(text + "...", Imgproc.FONT_HERSHEY_SIMPLEX,
+                    scale, thickness, new int[1]).width > maxWidth) {
+                text = text.substring(0, text.length() - 1);
+            }
+        }
+        if (text.length() < original.length()) text += "...";
+        Imgproc.putText(image, text, new Point(x, y), Imgproc.FONT_HERSHEY_SIMPLEX,
+                scale, new Scalar(0, 0, 0), thickness + 3);
+        Imgproc.putText(image, text, new Point(x, y), Imgproc.FONT_HERSHEY_SIMPLEX,
+                scale, color, thickness);
     }
 
     private static float[] embedding(FaceRecognizerSF recognizer, Mat image, Mat face) {
@@ -103,18 +144,19 @@ public class GatePreview {
         }
     }
 
-    private String possibleMatch(float[] vector) {
+    private EmbeddingStore.Student possibleMatch(float[] vector) {
         double best = -1, second = -1;
-        String name = "Unknown";
-        for (Map.Entry<String, float[]> entry : roster.entries().entrySet()) {
+        EmbeddingStore.Student candidate = null;
+        for (EmbeddingStore.Student student : roster.entries().values()) {
             double score = 0;
-            float[] saved = entry.getValue();
+            float[] saved = student.vector();
             for (int i = 0; i < vector.length; i++) score += (double) vector[i] * saved[i];
-            if (score > best) { second = best; best = score; name = entry.getKey(); }
+            if (score > best) { second = best; best = score; candidate = student; }
             else if (score > second) second = score;
         }
-        if (best < COSINE_THRESHOLD || (second >= 0 && best - second < MIN_GAP)) return "Unknown";
-        return "Possible: " + name;
+        if (candidate == null || best < COSINE_THRESHOLD || (second >= 0 && best - second < MIN_GAP))
+            return null;
+        return candidate;
     }
 
     private void capture(int index) throws Exception {
@@ -143,26 +185,27 @@ public class GatePreview {
                 long start = System.nanoTime();
                 detector.detect(preview, faces);
                 double milliseconds = (System.nanoTime() - start) / 1_000_000.0;
-                String request = enrollRequest.get();
+                Enrollment request = enrollRequest.get();
                 for (int i = 0; i < faces.rows(); i++) {
                     float[] row = new float[15];
                     faces.get(i, 0, row);
                     Mat face = faces.row(i);
                     try {
                         float[] vector = embedding(recognizer, preview, face);
-                        String label = possibleMatch(vector);
+                        EmbeddingStore.Student match = possibleMatch(vector);
+                        boolean justEnrolled = false;
                         if (request != null && faces.rows() == 1 && row[14] >= 0.95f
                                 && row[2] >= 100 && row[3] >= 100
                                 && enrollRequest.compareAndSet(request, null)) {
                             try {
-                                roster.add(request, vector);
-                                label = "Enrolled: " + request;
+                                roster.add(request.roll(), request.name(), vector);
+                                match = roster.entries().get(request.roll());
+                                justEnrolled = true;
                             } catch (Exception e) {
-                                label = "Enrollment failed";
                                 System.err.println("Could not save enrollment: " + e.getMessage());
                             }
                         }
-                        drawFace(preview, row, label);
+                        drawFace(preview, row, match, justEnrolled);
                     } finally { face.release(); }
                 }
 
