@@ -33,9 +33,14 @@ public final class AttendanceApi {
     public Match match(float[] vector) throws Exception {
         HttpResponse<String> response = post("/api/matches", "{\"embedding\":" + vectorJson(vector) + "}");
         if (response.statusCode() != 200) throw new IllegalStateException(error(response.body(), response.statusCode()));
-        Matcher m = Pattern.compile("\\\"match\\\"\\s*:\\s*\\{\\s*\\\"roll\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"\\s*,\\s*\\\"name\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"").matcher(response.body());
-        if (!m.find()) return null;
-        return new Match(unescape(m.group(1)), unescape(m.group(2)));
+        Matcher matchObject = Pattern.compile("\\\"match\\\"\\s*:\\s*(\\{[^}]*\\}|null)")
+                .matcher(response.body());
+        if (!matchObject.find() || "null".equals(matchObject.group(1))) return null;
+        String object = matchObject.group(1);
+        String roll = jsonStringField(object, "roll");
+        String name = jsonStringField(object, "name");
+        if (roll == null || name == null) throw new IllegalStateException("Flask returned an invalid match object");
+        return new Match(roll, name);
     }
 
     public String recordAttendance(String roll) throws Exception {
@@ -57,6 +62,13 @@ public final class AttendanceApi {
     private static String error(String body, int status) {
         Matcher m = Pattern.compile("\\\"error\\\"\\s*:\\s*\\\"([^\\\"]*)\\\"").matcher(body);
         return m.find() ? m.group(1) : "API request failed (HTTP " + status + ")";
+    }
+
+    private static String jsonStringField(String object, String field) {
+        String pattern = "\\\"" + Pattern.quote(field)
+                + "\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"";
+        Matcher matcher = Pattern.compile(pattern).matcher(object);
+        return matcher.find() ? unescape(matcher.group(1)) : null;
     }
 
     private static String vectorJson(float[] values) {
