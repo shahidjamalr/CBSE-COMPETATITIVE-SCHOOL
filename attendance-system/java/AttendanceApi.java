@@ -1,0 +1,78 @@
+import java.net.URI;
+import java.net.http.*;
+import java.time.Duration;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Small HTTP client for the local Flask API. */
+public final class AttendanceApi {
+    public record Match(String roll, String name) {}
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private final String base;
+    public AttendanceApi(String base) { this.base = base.replaceAll("/$", ""); }
+
+    public int health() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/health"))
+                .timeout(Duration.ofSeconds(2)).GET().build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) throw new IllegalStateException("Flask health check failed");
+        Matcher m = Pattern.compile("\\\"enrolled_students\\\"\\s*:\\s*(\\d+)").matcher(response.body());
+        if (!m.find()) throw new IllegalStateException("invalid health response");
+        return Integer.parseInt(m.group(1));
+    }
+
+    public String enroll(String roll, String name, float[] vector) throws Exception {
+        String body = "{\"roll\":" + quote(roll) + ",\"name\":" + quote(name)
+                + ",\"embedding\":" + vectorJson(vector) + "}";
+        HttpResponse<String> response = post("/api/students/enroll", body);
+        if (response.statusCode() != 201) throw new IllegalStateException(error(response.body(), response.statusCode()));
+        return "Enrolled";
+    }
+
+    public Match match(float[] vector) throws Exception {
+        HttpResponse<String> response = post("/api/matches", "{\"embedding\":" + vectorJson(vector) + "}");
+        if (response.statusCode() != 200) throw new IllegalStateException(error(response.body(), response.statusCode()));
+        Matcher m = Pattern.compile("\\\"match\\\"\\s*:\\s*\\{\\s*\\\"roll\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"\\s*,\\s*\\\"name\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"").matcher(response.body());
+        if (!m.find()) return null;
+        return new Match(unescape(m.group(1)), unescape(m.group(2)));
+    }
+
+    public String recordAttendance(String roll) throws Exception {
+        HttpResponse<String> response = post("/api/attendance", "{\"roll\":" + quote(roll)
+                + ",\"movement_check\":true}");
+        if (response.statusCode() != 201 && response.statusCode() != 200)
+            throw new IllegalStateException(error(response.body(), response.statusCode()));
+        Matcher m = Pattern.compile("\\\"status\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"").matcher(response.body());
+        return m.find() ? m.group(1) : "recorded";
+    }
+
+    private HttpResponse<String> post(String path, String body) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(2))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static String error(String body, int status) {
+        Matcher m = Pattern.compile("\\\"error\\\"\\s*:\\s*\\\"([^\\\"]*)\\\"").matcher(body);
+        return m.find() ? m.group(1) : "API request failed (HTTP " + status + ")";
+    }
+
+    private static String vectorJson(float[] values) {
+        StringBuilder b = new StringBuilder("[");
+        for (int i=0;i<values.length;i++) { if (i>0) b.append(','); b.append(String.format(Locale.ROOT,"%.9g",values[i])); }
+        return b.append(']').toString();
+    }
+
+    private static String quote(String s) {
+        StringBuilder b = new StringBuilder("\"");
+        for (char c : s.toCharArray()) {
+            if (c == '"' || c == '\\') b.append('\\').append(c);
+            else if (c < 32) b.append(String.format(Locale.ROOT,"\\u%04x", (int)c));
+            else b.append(c);
+        }
+        return b.append('"').toString();
+    }
+    private static String unescape(String s) { return s.replace("\\\"", "\"").replace("\\\\", "\\"); }
+}
