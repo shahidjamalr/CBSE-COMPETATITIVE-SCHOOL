@@ -1,0 +1,75 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--blue:#74c5ff;--muted:#afc3dc;--line:#253b58;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#f3f7ff;background:#060d1a}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 16% 30%,#10223e,transparent 50%)}
+a,button{color:inherit;font:inherit;text-decoration:none}
+button{background:transparent;border:0;padding:0;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #80eeff;outline-offset:3px}
+button:disabled{opacity:.32;cursor:default}
+header,main{width:min(1080px,92%);margin:auto}
+header,nav,.brand,.heading,.metric,.buttons,.micro,.offline,.scores div{display:flex;align-items:center}
+header,.heading,.buttons,.metric,.micro{justify-content:space-between}
+header{height:76px;border-bottom:1px solid var(--line)}
+.brand{font-size:22px;font-weight:700;letter-spacing:-.9px}
+.brand img{margin-right:9px}
+.brand span,nav a:hover,footer a{color:var(--blue)}
+nav{gap:26px;font-size:14px;color:var(--muted);font-weight:550}
+.heading{margin:30px 0 20px;gap:10px;flex-wrap:wrap}
+small,.micro,.badge{font:600 11px/1.4 ui-monospace,SFMono-Regular,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--blue)}
+h1,h2{margin:0;letter-spacing:-.05em;line-height:1.15}
+h1{font-size:clamp(32px,4vw,46px);margin-top:7px}
+.offline{gap:9px;font-size:13px;color:var(--muted)}
+.offline:before{content:"";width:7px;height:7px;background:#f5bb58;border-radius:50%}
+.cases{flex-wrap:wrap;gap:8px;margin:0 0 20px}
+.cases a{border-radius:30px;padding:8px 16px;border:1px solid var(--line);background:#101b30}
+.cases a[aria-current]{color:#deefff;background:#143769;border-color:#498ad7}
+.lab{display:grid;grid-template-columns:42% 58%;border-radius:23px;overflow:hidden;background:#0d192b;border:1px solid var(--line)}
+.terminal{--signal:#7bd8ff;position:relative;isolation:isolate;background:radial-gradient(ellipse at 50% 46%,#1a598c,#102a50 48%,#08162b 85%);display:grid;place-items:center;padding:28px}
+.terminal:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#9bdcff0c 1px,transparent 1px),linear-gradient(90deg,#9bdcff0c 1px,transparent 1px);background-size:25px 25px}
+.terminal[data-state=ok]{--signal:#63faba}
+.terminal[data-state=stop]{--signal:#ff718b}
+.device{position:relative;width:min(234px,100%);border:2px solid #516886;background:linear-gradient(144deg,#21334a 0%,#040c18 24%,#070b12 84%,#181f2b);padding:0 12px;border-radius:26px;box-shadow:inset 0 0 0 4px #020714,5px 10px 0 #00091a,6px 27px 54px #031126c9}
+.device:before{position:absolute;content:"";left:35%;width:30%;top:100%;height:65px;background:linear-gradient(90deg,#152435,#90a4b9 28%,#233249 83%,#020518);z-index:-1}
+.lenses,.badge{height:50px;display:flex;justify-content:center;align-items:center;gap:12px}
+.lenses i{height:14px;width:14px;border-radius:50%;background:radial-gradient(circle at 60% 38%,#8dbaf3,#070b16 31%,#05254e 54%,#050b17);box-shadow:0 0 0 2px #27384e}
+.lenses i+i{width:9px;height:9px}
+.screen{overflow:hidden;border-radius:9px;background:linear-gradient(#0b274b,#0e3867 68%,#041528);color:var(--signal)}
+.micro{font-size:9px;letter-spacing:.07em;padding:12px 10px 0;color:#c4def7}
+.micro span{color:#85b3d7}
+.face{display:block;width:100%}
+.readout{background:#050f21;padding:11px 0 15px;text-align:center;border-top:2px solid currentColor}
+.readout strong{display:block;font-size:23px;letter-spacing:-.04em}
+.readout span{font-size:14px;color:#c9dcf2}
+.badge{color:#9eb4cd;font-size:10px;letter-spacing:.16em;gap:7px;height:44px}
+.badge i{width:6px;height:6px;background:var(--signal);box-shadow:0 0 8px var(--signal);border-radius:100%}
+.turn .features{animation:look 2.4s ease-in-out infinite}
+@keyframes look{0%,15%,85%,100%{transform:none}45%,55%{transform:translateX(10px)}}
+.lesson{padding:clamp(22px,3.2vw,44px);display:flex;flex-direction:column;justify-content:space-between;gap:26px}
+.bar{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.bar button{text-align:left;color:#8ca6c5;font-weight:550;font-size:13px}
+.bar i{display:block;background:#283e5b;border-radius:4px;height:4px;margin-bottom:9px}
+.bar button[aria-pressed=true]{color:white}
+.bar button[aria-pressed=true] i{background:#62baff;box-shadow:0 0 14px #449aff66}
+.bar .done i{background:#42ceac}
+h2{font-size:clamp(25px,3vw,34px);margin:9px 0 14px}
+p{color:#bdd0e5;margin:10px 0 0;line-height:1.55}
+.metric,.scores{border:1px solid var(--line);background:#081527;color:#d9e9fd;font-size:14px;padding:12px 16px;margin:16px 0;border-radius:12px}
+.metric b,.scores b{color:#7bebda;font-size:17px;font-variant-numeric:tabular-nums}
+.scores div{gap:16px}
+meter{flex:1;width:100%;min-width:10px;accent-color:#6eabff}
+.buttons{margin-top:auto;font-size:15px;font-weight:600}
+#back{padding:10px;color:#dcecff}
+#forward{background:#256bea;color:#fff;padding:12px 18px;border-radius:11px}
+#forward:hover{background:#3282ff}
+footer{margin-top:19px;color:var(--muted);font-size:13px;padding-bottom:40px}
+footer a{white-space:nowrap;margin-left:6px}
+@media(max-width:800px){
+ header{height:60px}nav{gap:12px;font-size:12px}.brand{font-size:19px}.brand img{width:28px;margin-right:5px}
+ .heading{margin:18px 0 14px}.cases{gap:6px;margin-bottom:14px}.cases a{padding:7px 11px}
+ .lab{grid-template-columns:1fr}.terminal{padding:9px}.device{width:138px;padding:0 6px;border-radius:14px;box-shadow:0 3px 0 #010711,0 10px 25px #020b1f88}
+ .lenses,.badge{height:22px;font-size:8px}.lenses i{height:8px;width:8px}.micro{display:none}.device:before{height:9px}
+ .readout{padding:5px 0;line-height:1.25}.readout strong{font-size:15px}.readout span{font-size:12px}
+ .lesson{gap:16px;padding:20px}.bar button{font-size:12px}.bar{gap:6px}p{font-size:14px}.metric,.scores{margin:12px 0;padding:9px 12px}
+ .buttons{font-size:14px}#forward{padding:11px 13px}h2{margin:5px 0 8px}
+}
+@media(max-width:420px){.brand{font-size:17px}header nav{gap:8px}.bar button{font-size:11px}.heading{gap:5px}header nav a:first-child{display:none}.cases a{font-size:12px;padding:6px 10px}.offline{font-size:12px}}
+@media(prefers-reduced-motion:reduce){.turn .features{animation:none}}

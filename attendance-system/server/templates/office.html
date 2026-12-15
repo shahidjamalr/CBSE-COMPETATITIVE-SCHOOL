@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070c17">
+  <title>Staff office · GateVision</title>
+  <link rel="icon" href="{{ url_for('static', filename='gate.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='office.css') }}">
+  <script defer src="{{ url_for('static', filename='office.js') }}"></script>
+</head>
+<body>
+  {% macro csrf() -%}
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {%- endmacro %}
+  {% macro stamp(t) -%}{{ 'Present · ' + t[11:] if t else 'Absent' }}{%- endmacro %}
+  {% macro icon(path) -%}
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>
+  {%- endmacro %}
+  <header class="topbar">
+    <div class="shell bar">
+      <a href="/dashboard" class="brand">
+        <img src="{{ url_for('static', filename='gate.svg') }}" alt="" width="42" height="42">
+        <span>Gate<span class="blue">Vision</span><small>CBSE Competitive School</small></span>
+      </a>
+      <nav aria-label="Staff pages">
+        <a href="/dashboard?date={{ day }}">{{ icon("M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v6H3z M14 15h7v6h-7z") }}Dashboard</a>
+        <a href="/office" aria-current="page">{{ icon("M8 5H5v16h14V5h-3 M8 3h8v4H8z M9 13l2 2 4-4") }}Staff office</a>
+      </nav>
+      <div class="tools">
+        <span class="identity">{{ staff_name }} · {{ 'Admin' if is_admin else 'Viewer' }}</span>
+        <form action="/logout" method="post">{{ csrf() }}<button class="link">Sign out</button></form>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="toolbar">
+      <div><h1>Attendance review</h1><p class="muted">All times are in IST · {{ 'School gate' if mode == 'gate' else 'Office server' }}</p></div>
+      <form action="/office" class="actions">
+        <input class="field" type="date" name="date" aria-label="Attendance date" min="0001-01-30" max="{{ today }}" value="{{ day }}" required>
+        <button class="primary">Show day</button>
+      </form>
+    </div>
+    {% if mode == 'gate' %}
+      <p class="notice sample"><span><b>Local register</b> · Corrections stay on this computer. For a connected office, make changes on the office server.</span></p>
+    {% endif %}
+    {% set changed = rows|selectattr('decision','in', ['Present','Absent'])|list|length %}
+    {% set previews = rows|selectattr('preview')|list|length %}
+    <div class="workspace">
+      <div class="column">
+        <section class="panel" aria-labelledby="roster-title">
+          <div class="panel-head">
+            <h2 id="roster-title">Daily roster <span class="counter">{{ rows|length }}</span></h2>
+            <div class="filters" id="filters" hidden>
+              <label class="field search">{{ icon("M16 16l5 5 M18 11a7 7 0 1 1-14 0 7 7 0 1 1 14 0") }}
+                <input id="find" type="search" placeholder="Name or roll" aria-label="Find a student by name or roll" autocomplete="off">
+              </label>
+              <select class="field" id="subset" aria-label="Filter records">
+                <option value="all">All records</option>
+                <option value="changed">Corrected ({{ changed }})</option>
+                <option value="preview">Previews ({{ previews }})</option>
+              </select>
+            </div>
+          </div>
+          {% if rows %}
+          <table>
+            <thead><tr><th scope="col">Student</th><th scope="col">Register</th><th scope="col">Message</th></tr></thead>
+            <tbody id="students">
+              {% for row in rows %}
+              {% set manual = row.decision in ('Present', 'Absent') %}
+              <tr data-changed="{{ 1 if manual else 0 }}" data-preview="{{ row.preview }}"{% if student and student.student_id == row.student_id %} class="selected"{% endif %}>
+                <td>
+                  <a href="{{ url_for('staff_office', date=day, student=row.student_id, _anchor='review') }}" class="student">
+                    <b>{{ row.name }}</b><small>Roll {{ row.roll }}</small>
+                  </a>
+                </td>
+                <td><span class="pill {{ 'present' if row.effective else 'absent' }}">{{ 'Present' if row.effective else 'Absent' }}</span>
+                  {% if manual %}<small class="blue">Corrected</small>{% elif row.effective %}<small>{{ row.effective[11:] }}</small>{% endif %}
+                </td>
+                <td>{% if row.preview %}<span class="{{ 'held' if manual else 'blue' }}">{{ 'On hold' if manual else 'Preview' }}</span>{% else %}—{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <div id="pager" class="page-controls" hidden>
+            <span role="status" id="count"></span>
+            <div>
+              <button id="prev" class="square" aria-label="Previous page">{{ icon("M15 6l-6 6 6 6") }}</button>
+              <button id="next" class="square" aria-label="Next page">{{ icon("M9 6l6 6-6 6") }}</button>
+            </div>
+          </div>
+          {% else %}
+          <div class="empty">
+            <h3>No enrollments for this date</h3>
+            <p>Choose a later day or check that the roster has reached this computer.</p>
+          </div>
+          {% endif %}
+        </section>
+        <section class="panel export">
+          <div><h2>Monthly report</h2><p class="muted">Days marked present for each student, including corrections.</p></div>
+          <form method="get" action="/api/reports/monthly.csv">
+            <input type="month" class="field" aria-label="Report month" name="month" required max="{{ today[:7] }}" value="{{ day[:7] }}">
+            <button class="field">{{ icon("M12 3v12 M7 11l5 5 5-5 M4 16v5h16v-5") }}Download CSV</button>
+          </form>
+        </section>
+      </div>
+      <section class="panel detail" id="review" tabindex="-1" aria-labelledby="review-title">
+        {% if not student %}
+          <div class="intro">
+            <span class="badge total">{{ icon("M4 3h16v18H4z M8 8h8 M8 12h8 M8 16h4") }}</span>
+            <h2 id="review-title">Review a student's day</h2>
+            <p>Select a name to compare the gate scan with the register and see who made each correction.</p>
+            <p>Absent can mean a missed scan. Check the record before taking action.</p>
+          </div>
+          <div class="message">
+            <h3>Parent previews · {{ previews }}</h3>
+            <p>Gate check-ins create drafts for review. This pilot sends no messages.</p>
+          </div>
+        {% else %}
+          {% if error %}<div class="notice" role="alert">{{ error }}</div>{% endif %}
+          {% for message in get_flashed_messages() %}<div class="saved" role="status">{{ message }}</div>{% endfor %}
+          <div class="line">
+            <h2 id="review-title">{{ student.name }}</h2>
+            <a class="link" href="/office?date={{ day }}">Close</a>
+          </div>
+          <p class="muted">Roll {{ student.roll }} · {{ day }}</p>
+          <dl>
+            <dt>Gate scan</dt><dd>{{ student.original[11:] if student.original else 'No scan' }}</dd>
+            <dt>Register</dt><dd>{{ stamp(student.effective) }}</dd>
+          </dl>
+          {% if student.preview %}
+          <div class="message">
+            {% if student.decision in ('Present', 'Absent') %}
+              <h3 class="held">Preview on hold</h3>
+              <p>A staff correction overrides this scan. The draft is hidden.</p>
+            {% else %}
+              <h3>Parent preview · Unsent</h3>
+              <p>CBSE Competitive School recorded a check-in for {{ student.name }} at {{ student.original[11:] }} IST on {{ day }}.</p>
+            {% endif %}
+          </div>
+          {% endif %}
+          {% if is_admin %}
+            <form action="/office/corrections#review" method="post" class="correction">
+              {{ csrf() }}
+              <input type="hidden" name="roll" value="{{ student.roll }}">
+              <input type="hidden" name="date" value="{{ day }}">
+              <input type="hidden" name="revision" value="{{ student.revision }}">
+              <label>Correction
+                <select class="field" name="decision" required>
+                  <option value="">Choose a change</option>
+                  <option value="Present">Mark present or fix arrival time</option>
+                  <option value="Absent">Mark absent</option>
+                  {% if student.decision in ('Present','Absent') %}<option value="Restore">Restore gate record</option>{% endif %}
+                </select>
+              </label>
+              <label id="time-field">Arrival time (IST) for present
+                <input type="time" class="field" name="time" step="1">
+              </label>
+              <label>Reason for correction
+                <textarea name="reason" rows="2" maxlength="300" required placeholder="Describe what you verified"></textarea>
+              </label>
+              <button class="primary">Save correction</button>
+            </form>
+          {% else %}<p class="muted">Viewer access · An admin can correct this record.</p>{% endif %}
+          <h3 class="history">Correction history · {{ history|length }}</h3>
+          {% for change in history %}
+            <article>
+              <small>{{ change.staff_name }} · {{ change.changed_at }} IST</small>
+              <b>{{ stamp(change.previous_at) }} → {{ stamp(change.result_at) }}</b>
+              {% if change.decision == 'Restore' %}<small class="blue">Gate record restored</small>{% endif %}
+              <p>{{ change.reason }}</p>
+            </article>
+          {% endfor %}
+        {% endif %}
+      </section>
+    </div>
+  </main>
+</body>
+</html>

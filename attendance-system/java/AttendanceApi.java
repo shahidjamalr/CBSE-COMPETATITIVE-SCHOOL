@@ -1,99 +1,125 @@
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Small HTTP client for the local Flask API. */
+/** Single-threaded client. Face vectors travel only to the local gate service. */
 public final class AttendanceApi {
-    public record Match(String roll, String name) {}
-    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-    private final String base;
+    public enum Phase { CENTER, LEFT, RIGHT, RETURN, PASSED }
+    public record Match(String roll, String name, Phase phase, String ticket) {
+        @Override public String toString() { return "Match[private]"; }
+    }
+    private static final Pattern LOCAL = Pattern.compile("http://127\\.0\\.0\\.1:([0-9]{1,5})/?");
+    private final HttpClient client = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .proxy(HttpClient.Builder.NO_PROXY)
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .connectTimeout(Duration.ofSeconds(2)).build();
+    private final String base, key;
+    private final boolean enrolling;
     private boolean verified;
-    public AttendanceApi(String base) { this.base = base.replaceAll("/$", ""); }
+
+    public AttendanceApi(String url, boolean enrolling) throws IOException {
+        Matcher match = LOCAL.matcher(url);
+        if (!match.matches() || Integer.parseInt(match.group(1)) < 1 || Integer.parseInt(match.group(1)) > 65535)
+            throw new IllegalArgumentException("Use the local gate URL http://127.0.0.1:PORT");
+        base = url.replaceAll("/$", "");
+        this.enrolling = enrolling;
+        String env = enrolling ? "GATEVISION_ENROLL_KEY" : "GATEVISION_DEVICE_KEY";
+        Path file = Path.of("../server/.gatevision", enrolling ? "enroll.key" : "device.key");
+        String value = System.getenv(env);
+        if (value == null) {
+            try { value = Files.readString(file).strip(); }
+            catch (IOException e) {
+                throw new IOException("Missing local key. Start the gate server first or set " + env);
+            }
+        }
+        if (!value.matches("[!-~]{32,256}")) throw new IllegalArgumentException("Invalid local key for " + env);
+        key = value;
+    }
 
     public int health() throws Exception {
         verified = false;
-        HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/health"))
-                .timeout(Duration.ofSeconds(2)).GET().build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200)
-            throw new IllegalStateException("Health check returned HTTP " + response.statusCode());
-        String service = jsonStringField(response.body(), "service");
-        if (!"ccs-face-attendance-api".equals(service))
-            throw new IllegalStateException("Expected ccs-face-attendance-api at " + base);
-        if (!"ok".equals(jsonStringField(response.body(), "status")))
-            throw new IllegalStateException("Attendance service is unavailable");
-        Matcher m = Pattern.compile("\\\"enrolled_students\\\"\\s*:\\s*(\\d+)").matcher(response.body());
-        if (!m.find()) throw new IllegalStateException("invalid health response");
-        int count = Integer.parseInt(m.group(1));
+        ReplyJson data = request("/health", null);
+        if (!"ccs-face-attendance-api".equals(data.text("service")) || !"ok".equals(data.text("status"))
+                || data.count("api_version") != 2 || !"gate".equals(data.text("mode")))
+            throw new IllegalStateException("Expected GateVision API v2 in gate mode");
+        int count = data.count("enrolled_students");
         verified = true;
         return count;
     }
 
-    public String enroll(String roll, String name, float[] vector) throws Exception {
+    public void enroll(String roll, String name, float[] vector) throws Exception {
+        if (!enrolling) throw new IllegalStateException("Enrollment requires --enroll");
         String body = "{\"roll\":" + quote(roll) + ",\"name\":" + quote(name)
                 + ",\"embedding\":" + vectorJson(vector) + "}";
-        HttpResponse<String> response = post("/api/students/enroll", body);
-        if (response.statusCode() != 201) throw new IllegalStateException(error(response.body(), response.statusCode()));
-        return "Enrolled";
+        if (!"enrolled".equals(request("/api/students/enroll", body).text("status")))
+            throw new IllegalStateException("Enrollment not confirmed");
     }
 
-    public Match match(float[] vector) throws Exception {
-        HttpResponse<String> response = post("/api/matches", "{\"embedding\":" + vectorJson(vector) + "}");
-        if (response.statusCode() != 200) throw new IllegalStateException(error(response.body(), response.statusCode()));
-        Matcher matchObject = Pattern.compile("\\\"match\\\"\\s*:\\s*(\\{[^}]*\\}|null)")
-                .matcher(response.body());
-        if (!matchObject.find() || "null".equals(matchObject.group(1))) return null;
-        String object = matchObject.group(1);
-        String roll = jsonStringField(object, "roll");
-        String name = jsonStringField(object, "name");
-        if (roll == null || name == null) throw new IllegalStateException("Flask returned an invalid match object");
-        return new Match(roll, name);
+    public Match match(float[] vector, double yaw, boolean reset) throws Exception {
+        if (enrolling) throw new IllegalStateException("Close enrollment before running gate mode");
+        if (!Double.isFinite(yaw)) throw new IllegalArgumentException("Invalid face landmarks");
+        String body = "{\"embedding\":" + vectorJson(vector) + ",\"yaw\":" + yaw
+                + ",\"single_face\":true,\"reset\":" + reset + "}";
+        ReplyJson data = request("/api/matches", body);
+        ReplyJson candidate = data.nullableObject("match");
+        if (candidate == null) return null;
+        Phase phase = Phase.valueOf(data.text("phase"));
+        String ticket = phase == Phase.PASSED ? data.text("ticket") : null;
+        return new Match(candidate.text("roll"), candidate.text("name"), phase, ticket);
     }
 
-    public String recordAttendance(String roll) throws Exception {
-        HttpResponse<String> response = post("/api/attendance", "{\"roll\":" + quote(roll)
-                + ",\"movement_check\":true}");
-        if (response.statusCode() != 201 && response.statusCode() != 200)
-            throw new IllegalStateException(error(response.body(), response.statusCode()));
-        Matcher m = Pattern.compile("\\\"status\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"").matcher(response.body());
-        return m.find() ? m.group(1) : "recorded";
+    public String recordAttendance(Match match) throws Exception {
+        if (enrolling) throw new IllegalStateException("Cannot record attendance in enrollment mode");
+        if (match.phase() != Phase.PASSED || match.ticket() == null || match.ticket().isBlank())
+            throw new IllegalStateException("Complete the movement check first");
+        String body = "{\"roll\":" + quote(match.roll()) + ",\"ticket\":" + quote(match.ticket())
+                + ",\"movement_check\":true}";
+        String result = request("/api/attendance", body).text("status");
+        if (!result.equals("present") && !result.equals("already_marked"))
+            throw new IllegalStateException("Attendance not confirmed");
+        return result;
     }
 
-    private HttpResponse<String> post(String path, String body) throws Exception {
-        // Check the service again after a disconnect before sending more student data.
-        if (!verified) health();
-        HttpRequest request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(2))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+    private ReplyJson request(String path, String body) throws Exception {
+        // A disconnect forces a new service check before another face is sent.
+        if (body != null && !verified) health();
+        HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(base + path))
+                .timeout(Duration.ofSeconds(2)).header("Authorization", "Bearer " + key);
+        if (body == null) req.GET();
+        else req.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         verified = false;
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        verified = response.statusCode() >= 200 && response.statusCode() < 300;
-        return response;
-    }
-
-    private static String error(String body, int status) {
-        Matcher m = Pattern.compile("\\\"error\\\"\\s*:\\s*\\\"([^\\\"]*)\\\"").matcher(body);
-        return "API request failed (HTTP " + status + "): " + (m.find() ? unescape(m.group(1)) : shortBody(body));
-    }
-
-    private static String shortBody(String body) {
-        String compact = body == null ? "" : body.replaceAll("\\s+", " ").trim();
-        return compact.length() <= 240 ? compact : compact.substring(0, 240) + "…";
-    }
-
-    private static String jsonStringField(String object, String field) {
-        String pattern = "\\\"" + Pattern.quote(field)
-                + "\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"";
-        Matcher matcher = Pattern.compile(pattern).matcher(object);
-        return matcher.find() ? unescape(matcher.group(1)) : null;
+        HttpResponse<String> response = client.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        int status = response.statusCode();
+        if (status != 200 && status != 201) {
+            String reason = switch (status) {
+                case 401 -> "Gate key rejected. Check local setup.";
+                case 403 -> "Check key permissions or retry movement.";
+                case 409 -> enrolling ? "Roll or face already enrolled." : "Ticket already used.";
+                default -> "GateVision request failed.";
+            };
+            throw new IllegalStateException(reason + " (HTTP " + status + ")");
+        }
+        ReplyJson data = ReplyJson.parse(response.body());
+        if (body != null) verified = true;
+        return data;
     }
 
     private static String vectorJson(float[] values) {
+        if (values.length != 128) throw new IllegalArgumentException("SFace requires 128 numbers");
         StringBuilder b = new StringBuilder("[");
-        for (int i=0;i<values.length;i++) { if (i>0) b.append(','); b.append(String.format(Locale.ROOT,"%.9g",values[i])); }
+        for (float v : values) {
+            if (!Float.isFinite(v)) throw new IllegalArgumentException("Invalid face vector");
+            if (b.length() > 1) b.append(',');
+            b.append(v);
+        }
         return b.append(']').toString();
     }
 
@@ -106,5 +132,4 @@ public final class AttendanceApi {
         }
         return b.append('"').toString();
     }
-    private static String unescape(String s) { return s.replace("\\\"", "\"").replace("\\\\", "\\"); }
 }

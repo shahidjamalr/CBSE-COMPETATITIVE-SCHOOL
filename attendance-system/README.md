@@ -2,7 +2,7 @@
 
 ## GateVision dashboard and Java camera
 
-Start with the [Flask dashboard guide](server/README.md) and the [Java preview guide](java/README.md). The new dashboard runs at [127.0.0.1:5055](http://127.0.0.1:5055/dashboard). A [fictional sample roster](http://127.0.0.1:5055/dashboard?demo=1) is available without starting a camera.
+Start with [the step-by-step pilot guide](server/README.md). Open the [interactive camera lab](http://127.0.0.1:5055/learn) once the server starts. The [Java camera](java/README.md) has separate enrollment, laptop and portrait display modes. The local [staff office](server/OFFICE.md) supports reviewed corrections and unsent parent previews. A [fictional demo](http://127.0.0.1:5055/dashboard?demo=1) needs no staff account. The head-turn exercise has not been validated against spoofing. Keep the pilot separate from official attendance.
 
 ## Earlier Python prototype
 

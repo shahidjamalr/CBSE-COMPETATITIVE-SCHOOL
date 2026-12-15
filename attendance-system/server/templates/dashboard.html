@@ -84,7 +84,20 @@
       </div>
     </div>
     {% if snapshot.demo %}
-    <div class="notice sample"><span><b>Demo data</b> · Fictional students and check-ins</span><a class="link" href="/dashboard">Show live data {{ icon("arrow") }}</a></div>
+    <div class="notice sample">
+      <span><b>Demo data</b> · Fictional students and check-ins</span>
+      <div class="staff-actions"><a class="link" href="/learn">Camera lab {{ icon("arrow") }}</a>
+      <a class="link" href="/dashboard">Staff dashboard {{ icon("arrow") }}</a></div>
+    </div>
+    {% else %}
+    <div class="notice staff-bar">
+      <span>Signed in as <b>{{ staff_name }}</b> · {{ 'Administrator' if is_admin else 'Viewer' }} · IST</span>
+      <div class="staff-actions">
+        <a class="link" href="/office?date={{ snapshot.date }}">Office &amp; corrections {{ icon("arrow") }}</a>
+        <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="link" type="submit">Sign out</button></form>
+      </div>
+    </div>
     {% endif %}
     <div id="warning" class="notice" role="alert" hidden><span id="warning-text"></span><button class="link" id="retry">Retry</button></div>
     <section id="overview" class="panel hero" aria-label="Daily attendance summary">
@@ -168,11 +181,7 @@
       </table>
     </section>
     <noscript><p>Enable JavaScript to view the dashboard. The CSV download is available above.</p></noscript>
-    <footer>
-      <span>Absent means no check-in was recorded for the selected date.</span>
-      <a class="link" href="/experience{{ '?demo=1' if snapshot.demo else '' }}">3D tour {{ icon("arrow") }}</a>
-      <span id="sync"></span>
-    </footer>
+    <footer><a class="link" href="/experience{{ '?demo=1' if snapshot.demo else '' }}">3D tour {{ icon("arrow") }}</a><span>Absent means no check-in was recorded for the selected date.</span><span id="sync"></span></footer>
   </main>
 </body>
 </html>

@@ -311,3 +311,9 @@ footer {justify-content:space-between;gap:10px;margin:22px 0 32px;font-size:12px
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after {transition:none!important;animation:none!important}
 }
+
+.staff-actions {display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.staff-actions form {margin:0}
+.staff-bar {color:var(--sub);background:#0c1d35;border-color:#234369;flex-wrap:wrap}
+.staff-bar b {color:var(--text)}
+footer {flex-wrap:wrap}

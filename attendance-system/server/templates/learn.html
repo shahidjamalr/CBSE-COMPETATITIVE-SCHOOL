@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GateVision · Camera lab</title>
+  <link rel="icon" href="/static/gate.svg">
+  <link rel="stylesheet" href="/static/learn.css">
+  <script defer src="/static/learn.js"></script>
+</head>
+<body>
+<header>
+  <a href="/experience?demo=1" class="brand"><img width="37" height="37" src="/static/gate.svg" alt="">Gate<span>Vision</span></a>
+  <nav><a href="/experience?demo=1">3D tour</a><a href="/dashboard?demo=1">Demo dashboard ↗</a></nav>
+</header>
+<main>
+  <div class="heading">
+    <div><small>CBSE Competitive School · Camera lab</small>
+    <h1>From face to check-in</h1></div>
+    <div class="offline">Camera off · Fictional data</div>
+  </div>
+  <nav class="cases" aria-label="Choose a scenario">
+    {% for key, label in cases.items() %}
+    <a href="/learn?case={{ key }}" {% if run.case == key %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="lab">
+    <section class="terminal" aria-label="Gate screen simulation">
+      <div class="device">
+        <div class="lenses" aria-hidden="true"><i></i><i></i></div>
+        <div class="screen">
+          <div class="micro">GATE 01 <span>SIMULATION</span></div>
+          <svg class="face" viewBox="0 0 210 195" role="img" aria-label="Illustrated camera view showing the face landmarks">
+            <defs>
+              <linearGradient id="skin" x2="1" y2="1"><stop stop-color="#89dcff"/><stop offset="1" stop-color="#225fc0"/></linearGradient>
+              <linearGradient id="uniform" x2=".9" y2="1"><stop stop-color="#438ff7"/><stop offset="1" stop-color="#04235e"/></linearGradient>
+              <g id="figure">
+                <path d="M22 195q4-40 60-47h46q56 7 60 47" fill="url(#uniform)"/>
+                <path d="M89 123h32v31l-16 11-16-11Z" fill="#296cbd"/>
+                <path d="M82 144l23 21-17 9-14-24m54-6-23 21 17 9 14-24" fill="#bce5ff"/>
+                <path d="M100 168h10l3 25H97Z" fill="#092048"/>
+                <ellipse cx="63" cy="89" rx="8" ry="13" fill="#458ad1"/>
+                <ellipse cx="147" cy="89" rx="8" ry="13" fill="#458ad1"/>
+                <path d="M61 71Q62 28 105 25T149 71l-5 35q-2 16-24 30-14 9-30 0-23-14-24-30Z" fill="url(#skin)"/>
+                <path d="M62 88Q43 45 71 34q18-32 57-16l18 1-5 9q21 16 6 62l-7-21q-8-5-14-19-16 15-55 14Z" fill="#0a234e" stroke="#3674bf"/>
+                <g class="features" stroke="#0d3268" fill="none" stroke-width="3" stroke-linecap="round">
+                  <path d="M76 77q9-5 18-1m22 0q9-4 18 1M81 86h7m34 0h7m-24 4-3 11h5m-15 12q13 8 26 0"/>
+                  <g class="dots" fill="#fce492" stroke="#ffda50" stroke-width="1">
+                    <path d="M84 86h42l-21 15-21-15 8 27h26l8-27m-34 27 13-12 13 12" stroke-opacity=".55" fill="none"/>
+                    <circle cx="84" cy="86" r="3"/><circle cx="126" cy="86" r="3"/><circle cx="105" cy="101" r="3"/>
+                    <circle cx="92" cy="113" r="3"/><circle cx="118" cy="113" r="3"/>
+                  </g>
+                </g>
+              </g>
+            </defs>
+            {% if run.case == 'multiple' %}
+            <use href="#figure" transform="translate(-16 59) scale(.69)"/><use href="#figure" transform="translate(85 59) scale(.69)"/>
+            {% else %}
+            <use href="#figure"/>
+            <path d="M38 54V21h31m72 0h31v33m0 63v33h-31m-72 0H38v-33" fill="none" stroke="currentColor" stroke-width="2.5"/>
+            {% endif %}
+          </svg>
+          <div class="readout" aria-live="polite"><strong id="message">Scanning</strong><span id="detail">Looking for one face</span></div>
+        </div>
+        <div class="badge"><i></i> GateVision</div>
+      </div>
+    </section>
+    <section class="lesson" aria-label="Step-by-step explanation">
+      <div class="bar" role="group" aria-label="Select lesson">
+        {% for title in ["Detect", "Match", "Motion", "Save"] %}
+          <button type="button" data-tab="{{ loop.index0 }}"><i></i>{{ loop.index }}. {{ title }}</button>
+        {% endfor %}
+      </div>
+      <div class="explain" aria-live="polite">
+        <article data-screen="detect">
+          <small>01 / Java and OpenCV</small>
+          <h2>Is there one face?</h2>
+          <p>YuNet finds a face in a camera frame. The five yellow dots mark both eyes, the tip of the nose and the two corners of the mouth.</p>
+          <div class="metric"><span>Faces detected</span><b>{{ 2 if run.case == 'multiple' else 1 }}</b></div>
+          <p>{{ "Two people are visible. GateVision pauses and asks for one person at a time." if run.case == "multiple" else "The next step uses those points to straighten and crop the face. We still don’t know whose face it is." }}</p>
+        </article>
+        <article data-screen="match" hidden>
+          <small>02 / SFace and cosine similarity</small>
+          {% if run.case == 'multiple' %}
+          <h2>Matching paused</h2><p>With two people in view, the camera has no single face to follow. It clears any movement already counted.</p>
+          {% else %}
+          <h2>Whose face is it?</h2>
+          <p>SFace produces 128 numbers called an embedding. We scale the vector to length 1, then compare it with each saved vector. A higher cosine score means a closer match.</p>
+          <div class="scores">
+            {% for roll, score in [('0001',run.x),('0002',run.y)] %}
+            <div><span>{{ roll }}</span><meter min="0" max="1" value="{{ score }}"></meter><b>{{ '%.2f'|format(score) }}</b></div>
+            {% endfor %}
+          </div>
+          <p>The top score must reach {{ run.threshold }} and beat the next by {{ run.margin }}. The gap here is <b>{{ '%.2f'|format(run.x-run.y) }}</b>. {{ 'Roll 0001 passes both checks.' if run.matched else 'The result is uncertain, so we stop.' }}</p>
+          {% endif %}
+        </article>
+        <article data-screen="motion" hidden>
+          <small>03 / Flask and state machines</small>
+          {% if run.matched %}
+          <h2>Did the head turn?</h2>
+          <p>Flask chooses a direction. Java sends the nose position relative to the eyes with each new match. Three consecutive readings must agree at each step.</p>
+          <div class="metric"><span>Centre → right → centre</span><b>{{ '3 / 3' if run.passed else '1 / 3' }}</b></div>
+          <p>{{ 'The last reading unlocks a one-use ticket for three seconds.' if run.passed else 'The face stays still. The server waits for a turn and issues no ticket.' }} A head turn alone cannot prove someone is physically present.</p>
+          {% else %}
+          <h2>Identity unconfirmed</h2><p>The movement check starts only after a clear match. No ticket can be issued for this attempt.</p>
+          {% endif %}
+        </article>
+        <article data-screen="save" hidden>
+          <small>04 / SQLite and transactions</small>
+          <h2>{{ 'Check-in saved' if run.added else 'Already checked in' if run.passed else 'No check-in' }}</h2>
+          <p>{% if run.added %}Flask accepts the ticket once. SQLite saves the roll number, date and time. In the pilot, a parent message is prepared for review. Nothing is sent.{% elif run.passed %}A unique key on roll number and date protects the first arrival time. A second visit at 08:12:18 leaves the original entry intact.{% else %}The attendance route requires a valid ticket. The office can review a missed scan before deciding whether a correction is needed.{% endif %}</p>
+          <div class="metric"><span>Rows in test register</span><b>{{ run.count }}</b></div>
+          <p>{{ 'Roll 0001 · ' + run.time + ' IST' if run.time else 'No arrival time recorded.' }} This temporary database closes after each simulation.</p>
+        </article>
+      </div>
+      <div class="buttons"><button id="back" disabled>← Back</button><button id="forward">Compare faces →</button></div>
+    </section>
+  </div>
+  <footer>These examples use invented vectors and the pilot’s actual matching and attendance rules. The screen is an illustration. <a href="/login">Staff sign-in ↗</a></footer>
+</main>
+<script id="lesson" type="application/json">{{ run|tojson }}</script>
+</body>
+</html>

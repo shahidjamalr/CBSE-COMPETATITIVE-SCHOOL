@@ -1,0 +1,68 @@
+/* The roster shares dashboard.css's typography, fields and colour palette. */
+.workspace {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(315px,1fr);gap:var(--gap);align-items:start;margin-bottom:40px}
+.column {display:grid;gap:var(--gap);min-width:0}
+.tools .identity,.muted,.detail p,small {color:var(--sub);font-size:13px}
+.tools .identity {max-width:17vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.muted,.detail p {margin-top:6px}
+input.field:focus,select.field:focus,textarea:focus {outline:2px solid var(--blue);outline-offset:2px}
+.panel-head {flex-wrap:wrap}
+.counter {margin-left:5px;font-size:14px;color:var(--blue);font-weight:500}
+#subset {max-width:165px}
+.student {display:block}
+.student b {font-weight:560;color:var(--text)}
+.student:hover b,.selected b {color:var(--blue)}
+small {display:block;color:var(--muted);font-size:12px;margin-top:4px}
+td:last-child,th:last-child {text-align:right}
+td:first-child {width:47%}
+tr.selected {background:#19325b63}
+tr.selected td:first-child {box-shadow:inset 3px 0 var(--blue)}
+.held {color:#ffcb77}
+.detail,.export {padding:var(--pad)}
+.detail {scroll-margin:20px;overflow-wrap:anywhere}
+.detail:focus:not(:focus-visible) {outline:0}
+.line,.export,.export form {display:flex;justify-content:space-between;align-items:center;gap:12px}
+.export {flex-wrap:wrap}
+.export form {flex-wrap:wrap;justify-content:flex-start}
+.export input {min-width:0;max-width:100%}
+.export button {color:var(--blue)}
+.intro {position:relative;padding:14px 0 26px}
+.intro:before {content:"";position:absolute;pointer-events:none;inset:calc(-1 * var(--pad));background:url(circuits.svg) no-repeat top right/auto 140px;opacity:.2;mask-image:linear-gradient(245deg,#fff,transparent 51%)}
+.intro .badge {margin-bottom:23px}
+.intro p {line-height:1.63;margin-top:14px}
+.detail h3 {font-size:14px;font-weight:600}
+.detail dl {font-size:14px;display:grid;grid-template-columns:auto 1fr;gap:11px;margin:20px 0}
+.detail dt {color:var(--muted)}
+.detail dd {margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.message,.saved {background:#0c2340;border:1px solid #1f416e;color:#92c6ff;padding:15px;border-radius:12px}
+.saved {margin-bottom:18px;border-color:#19514c;background:#0f2d32;color:var(--green);font-size:13px}
+.correction {margin-top:22px;display:grid;gap:13px}
+.correction label {display:grid;gap:6px;font-size:13px;color:var(--sub);min-width:0}
+.correction .field,.correction textarea {font-size:14px;min-width:0;width:100%;background:#091221}
+.correction textarea {font-family:inherit;line-height:1.45;resize:vertical;border:1px solid #293954;color:var(--text);padding:10px 14px;border-radius:10px}
+.correction textarea::placeholder {color:var(--muted)}
+.correction .primary {justify-content:center}
+.history {margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+article {margin-top:15px;border-left:2px solid #355e9b;padding-left:12px}
+article b {display:block;margin-top:5px;font-size:13px}
+article p {white-space:pre-wrap}
+@media(max-width:960px) {
+  .workspace {grid-template-columns:minmax(0,1fr)}
+  .panel-head {min-height:0}
+  .tools .identity {display:none}
+}
+@media(max-width:760px) {
+  .toolbar .actions {justify-content:space-between}
+  .actions input {min-width:0;flex:1}
+}
+@media(max-width:520px) {
+  .filters {gap:6px}
+  #find,#subset {font-size:12px}
+  #subset {max-width:131px}
+  #filters .icon {display:none}
+  th:first-child,td:first-child {padding-left:12px;width:41%}
+  th:last-child,td:last-child {padding-right:12px}
+  .export form {width:100%;gap:8px}
+  .export .field {font-size:12px;padding:0 8px;gap:5px}
+  .export input {flex:auto;width:125px}
+  small {font-size:11px}
+}

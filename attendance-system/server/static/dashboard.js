@@ -306,6 +306,10 @@
     const timeout = setTimeout(() => controller.abort(), 6000);
     try {
       const response = await fetch('/api/dashboard', {cache:'no-store',signal:controller.signal});
+      if (response.status === 401) {
+        location.replace('/login');
+        return;
+      }
       if (!response.ok) throw new Error('Dashboard unavailable');
       const next = await response.json();
       if (next.demo !== false || !Array.isArray(next.rows) || !next.trend?.length) throw new Error('Unexpected response');
@@ -403,6 +407,10 @@
     // Restored form state must match the source and day actually on screen.
     $('mode').value = demo ? 'demo' : 'live';
     $('day').value = snapshot.date;
+    if (event.persisted && !demo) {
+      location.reload();
+      return;
+    }
     if (event.persisted) {
       showRows();
       showTrend();

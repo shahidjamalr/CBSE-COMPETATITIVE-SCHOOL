@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070c17">
+  <title>Staff sign-in · GateVision</title>
+  <link rel="icon" href="{{ url_for('static', filename='gate.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+  <style>
+    body {display:grid;place-items:center;padding:24px 18px;background:radial-gradient(ellipse at 54% 17%,#0f284f,transparent 65%),#070c17}
+    main {width:min(100%,402px)}
+    .brand {justify-content:center;margin:0 auto 26px}
+    .panel {padding:clamp(22px,6vw,34px)}
+    h1 {font-size:1.7rem;margin:0 0 8px}
+    p {color:var(--sub);font-size:.95rem}
+    label {display:block;font-size:.92rem;font-weight:550;margin-top:20px}
+    input:not([type=hidden]) {display:block;width:100%;font-size:16px;font-weight:400;padding:12px 14px;border:1px solid #30405b;border-radius:10px;background:#091424;margin:7px 0}
+    input:focus {outline:2px solid #55b5ff;outline-offset:2px}
+    .primary {width:100%;justify-content:center;margin-top:24px;min-height:46px}
+    .notice {margin:18px 0 0;white-space:normal}
+    .preview {text-align:center;margin-top:22px}
+    .preview a {padding:6px}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand">
+      <img src="{{ url_for('static', filename='gate.svg') }}" alt="" width="44" height="44">
+      <span>Gate<span class="blue">Vision</span><small>CBSE Competitive School</small></span>
+    </div>
+    <form class="panel" action="/login" method="post">
+      <h1>Staff sign-in</h1>
+      <p>Sign in to view attendance and daily reports.</p>
+      {% if error %}<div class="notice" role="alert">{{ error }}</div>{% endif %}
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Username
+        <input name="username" required maxlength="64" autocomplete="username" spellcheck="false" autocapitalize="none">
+      </label>
+      <label>Password
+        <input type="password" name="password" required maxlength="256" autocomplete="current-password">
+      </label>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+    <p class="preview"><a class="link" href="/dashboard?demo=1">Explore with sample data →</a></p>
+  </main>
+</body>
+</html>

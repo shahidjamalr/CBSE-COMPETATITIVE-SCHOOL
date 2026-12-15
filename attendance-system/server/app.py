@@ -1,30 +1,37 @@
-"""Local Flask prototype for storing and comparing SFace embeddings."""
+"""GateVision pilot. The school gate owns face vectors and checks movement locally."""
 import csv
 import io
 import json
-import math
 import os
 import sqlite3
 from contextlib import closing
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, render_template, request
 
 if __package__:
+    from . import access, lesson, office, recognition, sync
     from .demo import sample_rows, sample_trend
-else:  # python app.py
+else:
+    import access, lesson, office, recognition, sync
     from demo import sample_rows, sample_trend
 
 APP_DIR = Path(__file__).resolve().parent
-DB_PATH = Path(os.environ.get("ATTENDANCE_DB", APP_DIR / "attendance.sqlite3"))
-MATCH_THRESHOLD = 0.363  # OpenCV Zoo SFace demo starting point; calibrate before use.
-MIN_GAP = 0.08
-VECTOR_SIZE = 128
+MODE = os.getenv("GATEVISION_MODE", "gate")
+STATE_DIR = Path(os.getenv("GATEVISION_STATE_DIR", APP_DIR / (
+    ".gatevision" if MODE == "gate" else ".gatevision-office")))
+DB_PATH = Path(os.getenv("ATTENDANCE_DB", APP_DIR / (
+    "attendance.sqlite3" if MODE == "gate" else "office.sqlite3")))
 TREND_DAYS = 30
-
-app = Flask(__name__)
+IST = timezone(timedelta(hours=5, minutes=30))
+app = Flask(__name__, root_path=str(APP_DIR))
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024
+challenge = recognition.GateChallenge()
+
+
+def school_time():
+    return datetime.now(IST).replace(microsecond=0, tzinfo=None)
 
 
 def connect():
@@ -36,121 +43,156 @@ def connect():
 
 def initialize():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with connect() as con:
+    # Never let an office server accidentally use the biometric database.
+    with closing(connect()) as con, con:
+        fields = {r[1] for r in con.execute("PRAGMA table_info(students)")}
+        if fields and ("embedding" in fields) != (MODE == "gate"):
+            raise RuntimeError("Use a separate database for gate and office modes")
         con.execute("PRAGMA journal_mode = WAL")
-        con.execute("""CREATE TABLE IF NOT EXISTS students (
-            roll TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            embedding TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )""")
+        con.execute("BEGIN IMMEDIATE")
+        if MODE == "gate":
+            con.execute("""CREATE TABLE IF NOT EXISTS students (
+                roll TEXT PRIMARY KEY, name TEXT NOT NULL, embedding TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            sync.init_gate(con)
+        else:
+            con.execute("""CREATE TABLE IF NOT EXISTS students (
+                roll TEXT PRIMARY KEY, name TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            sync.init_office(con)
         con.execute("""CREATE TABLE IF NOT EXISTS attendance (
             id INTEGER PRIMARY KEY,
             roll TEXT NOT NULL REFERENCES students(roll),
-            attendance_date TEXT NOT NULL DEFAULT (date('now','localtime')),
-            marked_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            UNIQUE(roll, attendance_date)
-        )""")
-
-
-def validate_vector(value):
-    if not isinstance(value, list) or len(value) != VECTOR_SIZE:
-        raise ValueError("embedding must be an array of 128 numbers")
-    vector = []
-    for item in value:
-        if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
-            raise ValueError("embedding values must be finite numbers")
-        vector.append(float(item))
-    norm = math.sqrt(sum(x * x for x in vector))
-    if not 0.98 <= norm <= 1.02:
-        raise ValueError("embedding must be L2-normalized")
-    return vector
+            attendance_date TEXT NOT NULL DEFAULT (date('now','+330 minutes')),
+            marked_at TEXT NOT NULL DEFAULT (datetime('now','+330 minutes')),
+            UNIQUE(roll, attendance_date))""")
+        access.initialize(con)
+        office.initialize(con)
 
 
 @app.get("/health")
 def health():
-    with connect() as con:
-        count = con.execute("SELECT COUNT(*) FROM students").fetchone()[0]
-    return jsonify(service="ccs-face-attendance-api", api_version=1,
-                   status="ok", enrolled_students=count, attendance_enabled=True)
+    result = dict(service="ccs-face-attendance-api", api_version=2,
+                  status="ok", mode=MODE, attendance_enabled=MODE == "gate")
+    with closing(connect()) as con:
+        con.execute("SELECT 1 FROM students LIMIT 1").fetchone()
+        if access.device_authorized():
+            result["enrolled_students"] = con.execute("SELECT COUNT(*) FROM students").fetchone()[0]
+    return jsonify(result)
+
+
+def json_object():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+def student_text(value, limit):
+    if not isinstance(value, str) or not value.isprintable():
+        return None
+    value = value.strip()
+    return value if 1 <= len(value) <= limit else None
+
+
+def compare(con, probe):
+    rows = con.execute("SELECT roll,name,embedding FROM students")
+    return recognition.rank(probe, rows)
 
 
 @app.post("/api/students/enroll")
 def enroll():
-    body = request.get_json(silent=True) or {}
-    roll, name = body.get("roll"), body.get("name")
-    if not isinstance(roll, str) or not roll.strip() or len(roll) > 80:
-        return jsonify(error="roll must be 1–80 characters"), 400
-    if not isinstance(name, str) or not name.strip() or len(name) > 120:
-        return jsonify(error="name must be 1–120 characters"), 400
+    body = json_object()
+    roll = student_text(body.get("roll"), 80)
+    name = student_text(body.get("name"), 120)
+    if not roll or not name:
+        return jsonify(error="Provide a printable roll (1–80) and name (1–120)."), 400
     try:
-        vector = validate_vector(body.get("embedding"))
+        vector = recognition.validate_vector(body.get("embedding"))
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
-    try:
-        with connect() as con:
-            con.execute("INSERT INTO students(roll,name,embedding) VALUES(?,?,?)",
-                        (roll.strip(), name.strip(), json.dumps(vector, separators=(",", ":"))))
-    except sqlite3.IntegrityError:
-        return jsonify(error="roll already enrolled"), 409
-    return jsonify(status="enrolled", roll=roll.strip(), name=name.strip()), 201
+
+    with challenge.lock, closing(connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT 1 FROM students WHERE roll=?", (roll,)).fetchone():
+            return jsonify(error="roll already enrolled"), 409
+        try:
+            nearest = compare(con, vector)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 503
+        if nearest.get("score", -1) >= recognition.DUPLICATE_THRESHOLD:
+            return jsonify(error="Possible duplicate face. Ask the office to review enrollment."), 409
+        created = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        con.execute("INSERT INTO students(roll,name,embedding,created_at) VALUES(?,?,?,?)",
+                    (roll, name, json.dumps(vector), created))
+        sync.enqueue_student(con, roll, name, created)
+        challenge.clear()
+    return jsonify(status="enrolled", roll=roll, name=name), 201
 
 
 @app.post("/api/matches")
 def match():
-    body = request.get_json(silent=True) or {}
-    try:
-        probe = validate_vector(body.get("embedding"))
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-    with connect() as con:
-        rows = con.execute("SELECT roll,name,embedding FROM students").fetchall()
-    ranked = []
-    for row in rows:
-        saved = json.loads(row["embedding"])
-        score = sum(a * b for a, b in zip(probe, saved))
-        ranked.append((score, row["roll"], row["name"]))
-    ranked.sort(reverse=True)
-    if not ranked:
-        return jsonify(match=None, reason="empty_roster", attendance_marked=False)
-    best = ranked[0]
-    gap = best[0] - ranked[1][0] if len(ranked) > 1 else 1.0
-    if best[0] < MATCH_THRESHOLD or gap < MIN_GAP:
-        return jsonify(match=None, reason="no_confident_match", score=best[0], attendance_marked=False)
-    return jsonify(match={"roll": best[1], "name": best[2]}, score=best[0],
-                   attendance_marked=False)
+    body = json_object()
+    with challenge.lock:
+        if body.get("single_face") is not True:
+            challenge.clear()
+            return jsonify(match=None, reason="one_face_required", attendance_marked=False)
+        try:
+            probe = recognition.validate_vector(body.get("embedding"))
+        except ValueError as exc:
+            challenge.clear()
+            return jsonify(error=str(exc)), 400
+        try:
+            with closing(connect()) as con:
+                result = compare(con, probe)
+        except ValueError as exc:
+            challenge.clear()
+            return jsonify(error=str(exc)), 503
+        student = result["match"]
+        motion = challenge.observe(student["roll"] if student else None, body.get("yaw"),
+                                   reset=body.get("reset") is True)
+        return jsonify(**result, **motion, attendance_marked=False)
+
+
+def insert_once(con, roll, stamp):
+    """A second scan on the same school day must leave the arrival time intact."""
+    day = stamp[:10]
+    added = con.execute("""INSERT INTO attendance(roll,attendance_date,marked_at)
+        VALUES(?,?,?) ON CONFLICT(roll,attendance_date) DO NOTHING""", (roll, day, stamp))
+    return bool(added.rowcount)
 
 
 @app.post("/api/attendance")
 def record_attendance():
-    body = request.get_json(silent=True) or {}
-    roll = body.get("roll")
-    if not isinstance(roll, str) or not roll.strip() or len(roll) > 80:
+    body = json_object()
+    roll = student_text(body.get("roll"), 80)
+    if not roll:
         return jsonify(error="valid roll is required"), 400
-    if body.get("movement_check") is not True:
-        return jsonify(error="movement check must pass before attendance can be recorded"), 403
-    try:
-        with connect() as con:
-            con.execute("INSERT INTO attendance(roll) VALUES(?)", (roll.strip(),))
-            row = con.execute("SELECT roll,attendance_date,marked_at FROM attendance WHERE roll=? AND attendance_date=date('now','localtime')",
-                              (roll.strip(),)).fetchone()
-    except sqlite3.IntegrityError:
-        with connect() as con:
-            row = con.execute("SELECT roll,attendance_date,marked_at FROM attendance WHERE roll=? AND attendance_date=date('now','localtime')",
-                              (roll.strip(),)).fetchone()
-        if row is None:
+    if body.get("movement_check") is not True or not challenge.consume(roll, body.get("ticket")):
+        return jsonify(error="A fresh, completed movement challenge is required."), 403
+    stamp = school_time().isoformat(" ")
+    day = stamp[:10]
+    with closing(connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if not con.execute("SELECT 1 FROM students WHERE roll=?", (roll,)).fetchone():
             return jsonify(error="student is not enrolled"), 404
-        return jsonify(status="already_marked", roll=row["roll"], date=row["attendance_date"],
-                       time=row["marked_at"])
-    return jsonify(status="present", roll=row["roll"], date=row["attendance_date"],
-                   time=row["marked_at"]), 201
+        if insert_once(con, roll, stamp):
+            # One transaction for the check-in and its two downstream jobs.
+            sync.enqueue_checkin(con, roll, day, stamp)
+            office.on_checkin(con, roll, day, stamp)
+            return jsonify(status="present", roll=roll, date=day, time=stamp), 201
+        original = con.execute("""SELECT marked_at FROM attendance
+            WHERE roll=? AND attendance_date=?""", (roll, day)).fetchone()[0]
+        return jsonify(status="already_marked", roll=roll, date=day, time=original)
 
 
-@app.after_request
-def prevent_record_caching(response):
-    if request.endpoint != "static":
-        response.cache_control.no_store = True
-    return response
+@app.post("/api/sync")
+def ingest():
+    payload = json_object()
+    try:
+        with closing(connect()) as con, con:
+            status = sync.apply_event(con, payload, on_checkin=office.on_checkin)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    return jsonify(status=status, event_id=payload["event_id"])
 
 
 class InvalidReportDate(ValueError):
@@ -178,13 +220,13 @@ def report_day(today):
 
 
 def daily_rows(con, day):
-    # created_at uses SQLite UTC timestamps. The gate records local calendar days.
+    # created_at uses UTC timestamps. School days use IST even on a UTC host.
     rows = con.execute("""SELECT s.roll, s.name,
             CASE WHEN a.roll IS NULL THEN 'Absent' ELSE 'Present' END AS status,
             COALESCE(a.marked_at, '') AS marked_at
         FROM students s
-        LEFT JOIN attendance a ON a.roll=s.roll AND a.attendance_date=?
-        WHERE s.created_at < datetime(?, '+1 day', 'utc')
+        LEFT JOIN effective_attendance a ON a.roll=s.roll AND a.attendance_date=?
+        WHERE s.created_at < datetime(?, '+1 day', '-330 minutes')
         ORDER BY s.roll""", (day.isoformat(), day.isoformat()))
     return [dict(row) for row in rows]
 
@@ -193,14 +235,13 @@ def attendance_trend(con, day):
     start = day - timedelta(days=TREND_DAYS - 1)
     bounds = (start.isoformat(), day.isoformat())
     # Count earlier enrollments on the first day, then add new students daily.
-    enrolled = dict(con.execute("""SELECT max(date(created_at, 'localtime'), ?) AS joined, count(*)
-        FROM students WHERE created_at < datetime(?, '+1 day', 'utc')
+    enrolled = dict(con.execute("""SELECT max(date(created_at, '+330 minutes'), ?) AS joined, count(*)
+        FROM students WHERE created_at < datetime(?, '+1 day', '-330 minutes')
         GROUP BY joined""", bounds))
-    # Start with students to convert each enrollment date only once. The existing
-    # (roll, attendance_date) index then limits the lookup to eligible days.
     present = dict(con.execute("""SELECT a.attendance_date, count(*)
-        FROM students s CROSS JOIN attendance a ON a.roll=s.roll
-        WHERE a.attendance_date BETWEEN max(date(s.created_at, 'localtime'), ?) AND ?
+        FROM effective_attendance a JOIN students s ON a.roll=s.roll
+        WHERE a.attendance_date BETWEEN ? AND ?
+            AND s.created_at < datetime(a.attendance_date, '+1 day', '-330 minutes')
         GROUP BY a.attendance_date""", bounds))
     trend = []
     total = 0
@@ -212,7 +253,7 @@ def attendance_trend(con, day):
 
 
 def dashboard_snapshot():
-    now = datetime.now().replace(microsecond=0)
+    now = school_time()
     today = now.date()
     day = report_day(today)
     demo = request.args.get("demo") == "1"
@@ -236,6 +277,14 @@ def attendance_report_page():
     return render_template("dashboard.html", snapshot=dashboard_snapshot())
 
 
+@app.get("/learn")
+def learning_lab():
+    case = request.args.get("case", "known")
+    if case not in lesson.CASES:
+        return jsonify(error="Unknown lesson"), 400
+    return render_template("learn.html", cases=lesson.CASES, run=lesson.simulate(case, insert_once))
+
+
 @app.get("/experience")
 def experience():
     """Optional self-contained tour with fictional rows and no database reads."""
@@ -249,7 +298,7 @@ def dashboard_api():
 
 @app.get("/api/reports/attendance.csv")
 def attendance_csv():
-    today = date.today()
+    today = school_time().date()
     day = report_day(today)
     demo = request.args.get("demo") == "1"
     if demo:
@@ -262,7 +311,8 @@ def attendance_csv():
     writer = csv.writer(output)
     writer.writerow(["roll_number", "student_name", "status", "marked_at", "date"])
     for row in rows:
-        writer.writerow([row["roll"], row["name"], row["status"], row["marked_at"], day])
+        writer.writerow([office.csv_text(row["roll"]), office.csv_text(row["name"]),
+                         row["status"], row["marked_at"], day])
     response = Response("\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8")
     filename = f"demo-attendance-{day}.csv" if demo else f"attendance-{day}.csv"
     response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
@@ -274,7 +324,9 @@ def too_large(_error):
     return jsonify(error="request too large"), 413
 
 
+access.install(app, connect, MODE, STATE_DIR)
 initialize()
+office.install(app, connect, MODE)
 
 if __name__ == "__main__":
     # Local development only. Never expose Flask's debug server to a school network.
