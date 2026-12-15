@@ -174,8 +174,6 @@ public class GatePreview {
             FaceDetectorYN detector = FaceDetectorYN.create(".cache/yunet.onnx", "",
                     new Size(320, 320), 0.9f, 0.3f, 5000);
             FaceRecognizerSF recognizer = FaceRecognizerSF.create(".cache/sface.onnx", "");
-            try { enrolledCount = api.health(); apiStatus = "Flask/SQLite connected"; }
-            catch (Exception e) { apiStatus = "API offline — start Flask server"; }
             SwingUtilities.invokeAndWait(this::showWindow);
             long since = System.nanoTime();
             long lastMatchRequest = 0;
@@ -305,9 +303,25 @@ public class GatePreview {
     }
 
     public static void main(String[] args) throws Exception {
-        OpenCV.loadLocally();
         int cameraIndex = args.length == 0 ? 0 : Integer.parseInt(args[0]);
-        String apiUrl = args.length > 1 ? args[1] : "http://127.0.0.1:5000";
-        new GatePreview(apiUrl).capture(cameraIndex);
+        String port = System.getenv().getOrDefault("ATTENDANCE_PORT", "5055");
+        if (args.length < 2 && (!port.matches("[0-9]{1,5}") || Integer.parseInt(port) < 1
+                || Integer.parseInt(port) > 65535)) {
+            System.err.println("Set ATTENDANCE_PORT to a number from 1 to 65535 in both Terminal windows.");
+            System.exit(1);
+        }
+        String apiUrl = args.length > 1 ? args[1].replaceAll("/$", "") : "http://127.0.0.1:" + port;
+        GatePreview preview = new GatePreview(apiUrl);
+        try {
+            preview.enrolledCount = preview.api.health();
+            preview.apiStatus = "Flask/SQLite connected";
+        } catch (Exception e) {
+            String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            System.err.println("Camera did not start. Could not verify " + apiUrl + "/health (" + reason + ").");
+            System.err.println("Start the attendance server in Terminal 1 and check its URL. Then run sh run.sh again in Terminal 2.");
+            System.exit(1);
+        }
+        OpenCV.loadLocally();
+        preview.capture(cameraIndex);
     }
 }

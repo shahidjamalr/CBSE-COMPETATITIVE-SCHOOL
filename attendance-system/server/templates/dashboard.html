@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070c17">
+  <title>GateVision · CBSE Competitive School</title>
+  <link rel="icon" href="{{ url_for('static', filename='gate.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+  <script id="snapshot" type="application/json">{{ snapshot | tojson }}</script>
+  <script defer src="{{ url_for('static', filename='dashboard.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='robot.js') }}"></script>
+</head>
+<body>
+  {% macro icon(name) -%}
+    <svg class="icon" aria-hidden="true"><use href="#i-{{ name }}"/></svg>
+  {%- endmacro %}
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-overview" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/>
+      <rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>
+    </symbol>
+    <symbol id="i-users" viewBox="0 0 24 24">
+      <circle cx="9" cy="8" r="3.7"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 4.5a3.7 3.7 0 0 1 0 7.1M18.5 14.3a5.4 5.4 0 0 1 3.5 5V20"/>
+    </symbol>
+    <symbol id="i-reports" viewBox="0 0 24 24">
+      <path d="M4 3v16a1 1 0 0 0 1 1h16M9 15v-4m5 4V4m5 11V8"/>
+    </symbol>
+    <symbol id="i-present" viewBox="0 0 24 24">
+      <circle cx="9" cy="8" r="3.7"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 10l2.2 2.2 4.4-4.4"/>
+    </symbol>
+    <symbol id="i-absent" viewBox="0 0 24 24">
+      <circle cx="9" cy="8" r="3.7"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M17.2 7.8l5 5m0-5-5 5"/>
+    </symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3 10h18M8 14h.1m4 0h.1M8 17.5h.1m4 0h.1m4-3.5h.1"/>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4.5-4.5 4.5 4.5 4.5-4.5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10m-18 10h10m4 0h4"/><circle cx="9" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 19V5L4 9m12-4v14l4-4"/></symbol>
+  </svg>
+  <header class="topbar">
+    <div class="shell bar">
+      <a class="brand" href="#home" aria-label="GateVision overview">
+        <img src="{{ url_for('static', filename='gate.svg') }}" alt="" width="42" height="42">
+        <span>Gate<span class="blue">Vision</span><small>CBSE Competitive School</small></span>
+      </a>
+      <nav aria-label="Dashboard pages">
+        <a href="#home" aria-current="page">{{ icon("overview") }}Overview</a>
+        <a href="#students">{{ icon("users") }}Students</a>
+        <a href="#reports">{{ icon("reports") }}Reports</a>
+      </nav>
+      <div class="tools">
+        <label class="select mode {{ 'demo' if snapshot.demo else '' }}">
+          <i class="dot"></i>
+          <select id="mode" aria-label="Data source">
+            <option value="live">Live</option>
+            <option value="demo" {{ 'selected' if snapshot.demo }}>Demo</option>
+          </select>{{ icon("down") }}
+        </label>
+        <div class="clock" title="Server time">{{ icon("clock") }}<time id="time">{{ snapshot.time }}</time></div>
+        <button class="square" id="fullscreen" title="Enter full screen" aria-label="Enter full screen">{{ icon("expand") }}</button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="toolbar">
+      <h1 id="page-title">Attendance dashboard</h1>
+      <div class="actions">
+        <button class="link" id="today" hidden>Today</button>
+        <label class="field date">{{ icon("calendar") }}
+          <span id="date-label">{{ snapshot.date }}</span>{{ icon("down") }}
+          <input type="date" id="day" aria-label="Attendance date" max="{{ snapshot.today }}" min="0001-01-30" value="{{ snapshot.date }}" required>
+        </label>
+        <a class="primary" id="export" href="/api/reports/attendance.csv?date={{ snapshot.date }}{{ '&demo=1' if snapshot.demo }}" download>{{ icon("download") }}Export CSV</a>
+      </div>
+    </div>
+    {% if snapshot.demo %}
+    <div class="notice sample"><span><b>Demo data</b> · Fictional students and check-ins</span><a class="link" href="/dashboard">Show live data {{ icon("arrow") }}</a></div>
+    {% endif %}
+    <div id="warning" class="notice" role="alert" hidden><span id="warning-text"></span><button class="link" id="retry">Retry</button></div>
+    <section id="overview" class="panel hero" aria-label="Daily attendance summary">
+      <div class="meter">
+        <canvas id="gauge" width="500" height="500" aria-hidden="true"></canvas>
+        <div><strong id="rate">—</strong><span>Attendance rate</span></div>
+      </div>
+      <div class="stats">
+        {% for key, label, symbol, filter in [('total','Total students','users','All'),('present','Present','present','Present'),('absent','Absent','absent','Absent')] %}
+          <button class="stat {{ key }}" data-status="{{ filter }}" title="Show {{ filter|lower }} students">
+            <span class="badge">{{ icon(symbol) }}</span>
+            <span class="label">{{ label }}</span>
+            <strong id="{{ key }}">—</strong>
+          </button>
+        {% endfor %}
+      </div>
+      <div class="scene" aria-hidden="true">
+        <div class="orbit"></div>
+        <canvas id="robot" width="600" height="500"></canvas>
+        <img class="fallback" src="{{ url_for('static',filename='robot.png') }}" alt="">
+      </div>
+    </section>
+    <div id="panels" class="panels">
+      <section id="roster" class="panel">
+        <div class="panel-head">
+          <h2 id="roster-title">Attendance log</h2>
+          <div class="filters">
+            <label class="field search">{{ icon("search") }}<input type="search" id="search" placeholder="Name or roll number" aria-label="Search by name or roll number"></label>
+            <label class="field select">{{ icon("filter") }}<select id="status" aria-label="Filter attendance">
+              <option value="All">All statuses</option><option>Present</option><option>Absent</option>
+            </select>{{ icon("down") }}</label>
+          </div>
+        </div>
+        <div id="list">
+          <table>
+            <thead><tr>
+              {% for field,title in [('name','Student'),('roll','Roll no.'),('marked_at','Check-in'),('status','Status')] %}
+                <th scope="col"><button data-sort="{{ field }}">{{ title }}{{ icon("sort") }}</button></th>
+              {% endfor %}
+            </tr></thead>
+            <tbody id="records"></tbody>
+          </table>
+          <div class="page-controls">
+            <span id="count" aria-live="polite"></span>
+            <div>
+              <button id="previous" class="square" aria-label="Previous page">{{ icon("prev") }}</button>
+              <span id="page"></span>
+              <button id="next" class="square" aria-label="Next page">{{ icon("next") }}</button>
+            </div>
+          </div>
+        </div>
+        <div class="empty" id="empty" hidden>
+          <span class="badge">{{ icon("users") }}</span>
+          <h3 id="empty-title"></h3>
+          <p id="empty-info"></p>
+          <button class="link" id="clear">Clear filters</button>
+          <a class="link" id="try-demo" href="/dashboard?demo=1">Try demo data {{ icon("arrow") }}</a>
+        </div>
+      </section>
+      <section class="panel" id="trend">
+        <div class="panel-head">
+          <h2>Attendance trend</h2>
+          <label class="select field range"><select id="range" aria-label="Trend period">
+            <option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option>
+          </select>{{ icon("down") }}</label>
+        </div>
+        <div class="chart-caption"><i class="dot"></i>Attendance rate</div>
+        <div id="chart"></div>
+        <div class="trend-summary" id="trend-summary" hidden>
+          <div>Daily average<strong id="average"></strong></div>
+          <div>Highest rate<strong id="peak"></strong></div>
+        </div>
+        <div class="chart-footer"><span id="chart-dates"></span><a class="link" href="#reports">View reports {{ icon("arrow") }}</a></div>
+      </section>
+    </div>
+    <section class="panel" id="history" hidden>
+      <div class="panel-head"><h2>Daily reports</h2><span id="history-label"></span></div>
+      <table>
+        <thead><tr><th>Date</th><th>Students</th><th>Present</th><th>Absent</th><th>Rate</th><th><span class="csv-title">CSV</span></th></tr></thead>
+        <tbody id="days"></tbody>
+      </table>
+    </section>
+    <noscript><p>Enable JavaScript to view the dashboard. The CSV download is available above.</p></noscript>
+    <footer><span>Absent means no check-in was recorded for the selected date.</span><span id="sync"></span></footer>
+  </main>
+</body>
+</html>

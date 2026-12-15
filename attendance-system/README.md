@@ -1,5 +1,13 @@
 # Face Attendance — local prototype
 
+## GateVision dashboard and Java camera
+
+Start with the [Flask dashboard guide](server/README.md) and the [Java preview guide](java/README.md). The new dashboard runs at [127.0.0.1:5055](http://127.0.0.1:5055/dashboard). A [fictional sample roster](http://127.0.0.1:5055/dashboard?demo=1) is available without starting a camera.
+
+## Earlier Python prototype
+
+The instructions below cover the separate Python-only staff interface. It uses a different database from the Java camera and GateVision dashboard.
+
 Maintain a school roster and attendance register, with optional webcam face enrollment and recognition. Staff can mark attendance manually before camera recognition is enabled. Attendance is saved in a local SQLite database. The program does not upload images or keep the original camera frames. When faces are enrolled, it stores embeddings, which are sensitive biometric data.
 
 ## Set up

@@ -1,20 +1,27 @@
 """Local Flask prototype for storing and comparing SFace embeddings."""
-import json
 import csv
 import io
+import json
 import math
 import os
 import sqlite3
-from datetime import date
+from contextlib import closing
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, jsonify, request, Response, render_template_string
+from flask import Flask, Response, jsonify, render_template, request
+
+if __package__:
+    from .demo import sample_rows, sample_trend
+else:  # python app.py
+    from demo import sample_rows, sample_trend
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("ATTENDANCE_DB", APP_DIR / "attendance.sqlite3"))
 MATCH_THRESHOLD = 0.363  # OpenCV Zoo SFace demo starting point; calibrate before use.
 MIN_GAP = 0.08
 VECTOR_SIZE = 128
+TREND_DAYS = 30
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024
@@ -139,23 +146,111 @@ def record_attendance():
                    time=row["marked_at"]), 201
 
 
+@app.after_request
+def prevent_record_caching(response):
+    if request.endpoint != "static":
+        response.cache_control.no_store = True
+    return response
+
+
+class InvalidReportDate(ValueError):
+    pass
+
+
+@app.errorhandler(InvalidReportDate)
+def invalid_report_date(error):
+    return jsonify(error=str(error)), 400
+
+
+def report_day(today):
+    value = request.args.get("date", today.isoformat())
+    try:
+        day = date.fromisoformat(value)
+        if day.isoformat() != value:
+            raise ValueError
+    except ValueError:
+        raise InvalidReportDate("date must use YYYY-MM-DD format") from None
+    if day > today:
+        raise InvalidReportDate("date cannot be in the future")
+    if day < date.min + timedelta(days=TREND_DAYS - 1):
+        raise InvalidReportDate("date is too early for a 30-day report")
+    return day
+
+
+def daily_rows(con, day):
+    # created_at uses SQLite UTC timestamps. The gate records local calendar days.
+    rows = con.execute("""SELECT s.roll, s.name,
+            CASE WHEN a.roll IS NULL THEN 'Absent' ELSE 'Present' END AS status,
+            COALESCE(a.marked_at, '') AS marked_at
+        FROM students s
+        LEFT JOIN attendance a ON a.roll=s.roll AND a.attendance_date=?
+        WHERE s.created_at < datetime(?, '+1 day', 'utc')
+        ORDER BY s.roll""", (day.isoformat(), day.isoformat()))
+    return [dict(row) for row in rows]
+
+
+def attendance_trend(con, day):
+    start = day - timedelta(days=TREND_DAYS - 1)
+    bounds = (start.isoformat(), day.isoformat())
+    # Count earlier enrollments on the first day, then add new students daily.
+    enrolled = dict(con.execute("""SELECT max(date(created_at, 'localtime'), ?) AS joined, count(*)
+        FROM students WHERE created_at < datetime(?, '+1 day', 'utc')
+        GROUP BY joined""", bounds))
+    # Start with students to convert each enrollment date only once. The existing
+    # (roll, attendance_date) index then limits the lookup to eligible days.
+    present = dict(con.execute("""SELECT a.attendance_date, count(*)
+        FROM students s CROSS JOIN attendance a ON a.roll=s.roll
+        WHERE a.attendance_date BETWEEN max(date(s.created_at, 'localtime'), ?) AND ?
+        GROUP BY a.attendance_date""", bounds))
+    trend = []
+    total = 0
+    for i in range(TREND_DAYS):
+        key = (start + timedelta(days=i)).isoformat()
+        total += enrolled.get(key, 0)
+        trend.append({"date": key, "total": total, "present": present.get(key, 0)})
+    return trend
+
+
+def dashboard_snapshot():
+    now = datetime.now().replace(microsecond=0)
+    today = now.date()
+    day = report_day(today)
+    demo = request.args.get("demo") == "1"
+    if demo:
+        rows = sample_rows(day, today)
+        trend = sample_trend(day, today, TREND_DAYS)
+    else:
+        with closing(connect()) as con:
+            # Keep one SQLite snapshot even if the gate checks someone in mid-request.
+            con.execute("BEGIN")
+            rows = daily_rows(con, day)
+            trend = attendance_trend(con, day)
+    return {"date": day.isoformat(), "today": today.isoformat(), "demo": demo,
+            "time": now.time().isoformat(), "rows": rows, "trend": trend}
+
+
+@app.get("/")
+@app.get("/dashboard")
+@app.get("/reports/attendance")
+def attendance_report_page():
+    return render_template("dashboard.html", snapshot=dashboard_snapshot())
+
+
+@app.get("/api/dashboard")
+def dashboard_api():
+    return jsonify(dashboard_snapshot())
+
+
 @app.get("/api/reports/attendance.csv")
 def attendance_csv():
-    day = request.args.get("date", date.today().isoformat())
-    try:
-        parsed_day = date.fromisoformat(day)
-        if parsed_day.isoformat() != day:
-            raise ValueError("date must use YYYY-MM-DD format")
-    except (TypeError, ValueError):
-        return jsonify(error="date must use YYYY-MM-DD format"), 400
-
-    with connect() as con:
-        rows = con.execute("""SELECT s.roll, s.name,
-                CASE WHEN a.roll IS NULL THEN 'Absent' ELSE 'Present' END AS status,
-                COALESCE(a.marked_at, '') AS marked_at
-            FROM students s
-            LEFT JOIN attendance a ON a.roll=s.roll AND a.attendance_date=?
-            ORDER BY s.roll""", (day,)).fetchall()
+    today = date.today()
+    day = report_day(today)
+    demo = request.args.get("demo") == "1"
+    if demo:
+        rows = sample_rows(day, today)
+    else:
+        with closing(connect()) as con:
+            rows = daily_rows(con, day)
 
     output = io.StringIO(newline="")
     writer = csv.writer(output)
@@ -163,44 +258,9 @@ def attendance_csv():
     for row in rows:
         writer.writerow([row["roll"], row["name"], row["status"], row["marked_at"], day])
     response = Response("\ufeff" + output.getvalue(), mimetype="text/csv; charset=utf-8")
-    response.headers["Content-Disposition"] = f'attachment; filename="attendance-{day}.csv"'
+    filename = f"demo-attendance-{day}.csv" if demo else f"attendance-{day}.csv"
+    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
-
-
-@app.get("/reports/attendance")
-def attendance_report_page():
-    day = request.args.get("date", date.today().isoformat())
-    try:
-        parsed_day = date.fromisoformat(day)
-        if parsed_day.isoformat() != day:
-            raise ValueError("date must use YYYY-MM-DD format")
-    except (TypeError, ValueError):
-        return "Invalid date. Use YYYY-MM-DD.", 400
-
-    with connect() as con:
-        rows = con.execute("""SELECT s.roll, s.name,
-                CASE WHEN a.roll IS NULL THEN 'Absent' ELSE 'Present' END AS status,
-                COALESCE(a.marked_at, '') AS marked_at
-            FROM students s
-            LEFT JOIN attendance a ON a.roll=s.roll AND a.attendance_date=?
-            ORDER BY s.roll""", (day,)).fetchall()
-    present = sum(row["status"] == "Present" for row in rows)
-    return render_template_string("""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Attendance report</title><style>
-body{font:16px system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;background:#fffaf3;color:#27231f}
-h1{color:#8b2e24}form,.summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0}
-button,a.button{border:0;border-radius:8px;background:#8b2e24;color:white;padding:10px 14px;text-decoration:none;font:inherit;cursor:pointer}
-table{width:100%;border-collapse:collapse;background:white}th,td{text-align:left;padding:11px;border-bottom:1px solid #eadfd5}
-.present{color:#18743b;font-weight:700}.absent{color:#a32b29;font-weight:700}.summary{font-weight:700}
-</style></head><body><h1>Attendance report</h1>
-<form method="get"><label for="date">Select date:</label><input id="date" name="date" type="date" value="{{ day }}" required>
-<button type="submit">Show report</button><a class="button" href="{{ url_for('attendance_csv', date=day) }}">Download CSV</a></form>
-<div class="summary">{{ present }} Present · {{ absent }} Absent · {{ total }} Students · {{ day }}</div>
-<table><thead><tr><th>Roll number</th><th>Name</th><th>Status</th><th>Marked at</th></tr></thead><tbody>
-{% for row in rows %}<tr><td>{{ row.roll }}</td><td>{{ row.name }}</td><td class="{{ 'present' if row.status == 'Present' else 'absent' }}">{{ row.status }}</td><td>{{ row.marked_at or '—' }}</td></tr>
-{% else %}<tr><td colspan="4">No students are enrolled yet.</td></tr>{% endfor %}
-</tbody></table></body></html>""", day=day, rows=rows, present=present, absent=len(rows)-present, total=len(rows))
 
 
 @app.errorhandler(413)
@@ -212,4 +272,5 @@ initialize()
 
 if __name__ == "__main__":
     # Local development only. Never expose Flask's debug server to a school network.
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    port = int(os.environ.get("ATTENDANCE_PORT", "5055"))
+    app.run(host="127.0.0.1", port=port, debug=False)

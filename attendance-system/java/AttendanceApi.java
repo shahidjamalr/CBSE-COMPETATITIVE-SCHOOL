@@ -10,20 +10,26 @@ public final class AttendanceApi {
     public record Match(String roll, String name) {}
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     private final String base;
+    private boolean verified;
     public AttendanceApi(String base) { this.base = base.replaceAll("/$", ""); }
 
     public int health() throws Exception {
+        verified = false;
         HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/health"))
                 .timeout(Duration.ofSeconds(2)).GET().build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200)
-            throw new IllegalStateException("Health check returned HTTP " + response.statusCode() + ": " + shortBody(response.body()));
+            throw new IllegalStateException("Health check returned HTTP " + response.statusCode());
         String service = jsonStringField(response.body(), "service");
         if (!"ccs-face-attendance-api".equals(service))
-            throw new IllegalStateException("Port 5000 is serving a different or outdated Flask app; expected ccs-face-attendance-api");
+            throw new IllegalStateException("Expected ccs-face-attendance-api at " + base);
+        if (!"ok".equals(jsonStringField(response.body(), "status")))
+            throw new IllegalStateException("Attendance service is unavailable");
         Matcher m = Pattern.compile("\\\"enrolled_students\\\"\\s*:\\s*(\\d+)").matcher(response.body());
         if (!m.find()) throw new IllegalStateException("invalid health response");
-        return Integer.parseInt(m.group(1));
+        int count = Integer.parseInt(m.group(1));
+        verified = true;
+        return count;
     }
 
     public String enroll(String roll, String name, float[] vector) throws Exception {
@@ -57,10 +63,15 @@ public final class AttendanceApi {
     }
 
     private HttpResponse<String> post(String path, String body) throws Exception {
+        // Check the service again after a disconnect before sending more student data.
+        if (!verified) health();
         HttpRequest request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(2))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-        return client.send(request, HttpResponse.BodyHandlers.ofString());
+        verified = false;
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        verified = response.statusCode() >= 200 && response.statusCode() < 300;
+        return response;
     }
 
     private static String error(String body, int status) {

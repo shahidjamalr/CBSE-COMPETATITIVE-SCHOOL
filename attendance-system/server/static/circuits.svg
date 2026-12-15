@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="556" height="258" viewBox="0 0 556 258">
+  <defs>
+    <linearGradient id="trace">
+      <stop stop-color="#428fff" stop-opacity="0"/><stop offset=".42" stop-color="#478dff" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#50ceff" stop-opacity=".36"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#ddffff"/><stop offset=".22" stop-color="#47deff"/><stop offset="1" stop-color="#2583ff" stop-opacity="0"/>
+    </radialGradient>
+    <circle id="star" r="7" fill="url(#light)"/>
+    <path id="cross" d="M-4 0h8M0-4v8" stroke="#55baff" opacity=".7"/>
+  </defs>
+  <g stroke="url(#trace)" fill="none">
+    <path d="M28 65h111l29 29h60M101 38h75l28 28h45M40 183h118l21-21h67M84 211h77l18-18h40M54 139h126l17-17h40"/>
+    <path d="M408 83h65l22-22h78M423 103h69l34-34h43M403 152h49l37 37h80M407 169h48l31 31h42l17 17h44M429 132h79l30-30h29"/>
+    <path d="M191 -1v24l45 45v46M423 46l19-19h127M143 259l48-48h65M476 258v-22l-38-38h-46"/>
+  </g>
+  <g fill="#5babff">
+    <circle cx="168" cy="94" r="2"/><circle cx="191" cy="211" r="2"/><circle cx="180" cy="139" r="2"/>
+    <circle cx="495" cy="61" r="2"/><circle cx="473" cy="83" r="2"/><circle cx="452" cy="152" r="2"/>
+    <circle cx="442" cy="27" r="2"/><circle cx="191" cy="23" r="2"/><circle cx="179" cy="162" r="2"/>
+  </g>
+  <use href="#star" x="180" y="139"/><use href="#star" x="495" y="61"/><use href="#star" x="191" y="211"/>
+  <use href="#star" x="489" y="189"/><use href="#star" x="204" y="66"/><use href="#star" x="508" y="132"/>
+  <use href="#cross" x="156" y="123"/><use href="#cross" x="131" y="234"/>
+  <use href="#cross" x="530" y="30"/><use href="#cross" x="509" y="225"/>
+</svg>
