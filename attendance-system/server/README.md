@@ -2,6 +2,16 @@
 
 Flask serves the local dashboard and the API for the [Java camera preview](../java/README.md). Both use `127.0.0.1:5055`. The older Python staff interface has its own database.
 
+## Try the 3D tour
+
+Open [GateVision-3D.html](static/GateVision-3D.html) directly in Chrome or Safari. On GitHub, use **Download raw file** to save the HTML, then double-click the saved file in Finder. Everything needed for the tour is inside the file. It works offline with JavaScript enabled.
+
+Scroll, swipe or use the arrow buttons to move from the gate to face matching and check-in. The robot responds to your pointer. **Sound off** turns on optional ambient audio. The tour respects reduced motion and shows an illustration if WebGL is unavailable.
+
+Choose **Sample register** to search eight fictional students by name or roll number and filter by status. The sample register runs entirely in the browser. It never opens a camera, contacts the attendance API or changes SQLite. The head turn in the description illustrates the prototype's movement check and does not establish reliable liveness.
+
+When running this branch in Flask, [open the tour in demo mode](http://127.0.0.1:5055/experience?demo=1) or follow **3D tour** in the dashboard footer. The dashboard button returns to the corresponding live or demo dashboard. Opening [the dashboard](http://127.0.0.1:5055/dashboard) directly still skips the tour.
+
 ## Terminal window 1 · Flask
 
 From the project folder, open the server directory. These commands set up the environment on first use.

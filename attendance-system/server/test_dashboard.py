@@ -40,6 +40,26 @@ class DashboardTests(unittest.TestCase):
             con.execute("""INSERT INTO attendance (roll,attendance_date,marked_at)
                 VALUES ('01','2024-02-29','2024-02-29 08:15:07')""")
 
+    def test_tour_uses_only_its_own_sample_rows(self):
+        self.seed_history()
+        with self.client.get("/experience") as tour:
+            self.assertEqual(tour.status_code, 200)
+            self.assertEqual(tour.mimetype, "text/html")
+            self.assertIn(b"GateVision", tour.data)
+            self.assertIn(b"Fictional students", tour.data)
+            self.assertNotIn(b"Alpha, Test", tour.data)
+            self.assertNotIn(b"private-test-vector", tour.data)
+            self.assertNotIn(b"/api/", tour.data)
+            self.assertNotIn(b"getUserMedia", tour.data)
+            with self.client.get("/experience?demo=1") as demo:
+                self.assertEqual(demo.data, tour.data)
+
+    def test_dashboard_links_to_optional_tour_in_current_mode(self):
+        for suffix in ("", "?demo=1"):
+            response = self.client.get("/dashboard" + suffix)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(f'href="/experience{suffix}"', response.get_data(as_text=True))
+
     def test_empty_roster(self):
         response = self.client.get("/api/dashboard")
         self.assertTrue(response.cache_control.no_store)

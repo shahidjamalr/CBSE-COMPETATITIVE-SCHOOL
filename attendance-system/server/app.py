@@ -236,6 +236,12 @@ def attendance_report_page():
     return render_template("dashboard.html", snapshot=dashboard_snapshot())
 
 
+@app.get("/experience")
+def experience():
+    """Optional self-contained tour with fictional rows and no database reads."""
+    return app.send_static_file("GateVision-3D.html")
+
+
 @app.get("/api/dashboard")
 def dashboard_api():
     return jsonify(dashboard_snapshot())

@@ -168,7 +168,11 @@
       </table>
     </section>
     <noscript><p>Enable JavaScript to view the dashboard. The CSV download is available above.</p></noscript>
-    <footer><span>Absent means no check-in was recorded for the selected date.</span><span id="sync"></span></footer>
+    <footer>
+      <span>Absent means no check-in was recorded for the selected date.</span>
+      <a class="link" href="/experience{{ '?demo=1' if snapshot.demo else '' }}">3D tour {{ icon("arrow") }}</a>
+      <span id="sync"></span>
+    </footer>
   </main>
 </body>
 </html>
