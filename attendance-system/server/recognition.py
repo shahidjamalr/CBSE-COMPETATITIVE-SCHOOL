@@ -1,7 +1,7 @@
-"""One local gate, one active challenge. The camera supplies landmark measurements.
+"""One local gate, one active challenge. Restarting discards any unfinished scan.
 
-A single-process pilot intentionally forgets an attempt on restart. A movement
-challenge is a useful exercise, not a validated anti-spoofing detector.
+The local camera client supplies landmarks or model scores. These checks enforce
+timing and identity continuity. They cannot authenticate a compromised camera.
 """
 import heapq
 import json
@@ -55,13 +55,29 @@ def rank(probe, roster):
     return dict(result, match=dict(roll=roll, name=name))
 
 
-class GateChallenge:
+class _LocalChallenge:
+    """Authorize one check-in only for the roll that completed this attempt."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.RLock()
+        self.clear()
+
+    def consume(self, roll, ticket):
+        with self.lock:
+            valid = bool(self.ticket and self.roll == roll and self.clock() < self.deadline
+                         and isinstance(ticket, str) and ticket.isascii()
+                         and secrets.compare_digest(ticket, self.ticket))
+            self.clear()
+            return valid
+
+
+class GateChallenge(_LocalChallenge):
     """Require a continuous series of fresh observations from the same gate."""
 
     def __init__(self, clock=time.monotonic, choose=secrets.choice):
-        self.clock, self.choose = clock, choose
-        self.lock = threading.RLock()
-        self.clear()
+        super().__init__(clock)
+        self.choose = choose
 
     def clear(self):
         with self.lock:
@@ -110,10 +126,60 @@ class GateChallenge:
                     self.phase = "RETURN"
             return {"phase": self.phase}
 
-    def consume(self, roll, ticket):
+
+class PassiveChallenge(_LocalChallenge):
+    """Combine matching and passive presentation-attack detection (PAD).
+
+    All times come from this server. These are pilot thresholds that need
+    evaluation for the specific model, camera, lighting and population.
+    """
+    LIVE_MIN, REJECT_MAX = .90, .20
+    MIN_INTERVAL, MAX_GAP = .055, .8
+    MIN_SAMPLES, HOLD_SECONDS, TIMEOUT = 10, 2.0, 5.0
+
+    def clear(self):
         with self.lock:
-            valid = bool(self.ticket and self.roll == roll and self.clock() < self.deadline
-                         and isinstance(ticket, str) and ticket.isascii()
-                         and secrets.compare_digest(ticket, self.ticket))
-            self.clear()
-            return valid
+            self.roll = self.deadline = None
+            self._interrupt("RETRY")
+
+    def _interrupt(self, phase):
+        self.phase = phase
+        self.ticket = self.last = self.start = None
+        self.count = 0
+        return {"phase": phase}
+
+    def observe(self, roll, pad_score, reset=False):
+        with self.lock:
+            if type(pad_score) not in (int, float) or not 0 <= pad_score <= 1:
+                self.clear()
+                raise ValueError("pad_score must be a finite number from 0 to 1")
+            now = self.clock()
+            if reset or self.deadline is None:
+                self.clear()
+                self.deadline = now + self.TIMEOUT
+            if now >= self.deadline:
+                return self._interrupt("TIMEOUT")
+            if self.phase in ("REJECTED", "PASSED") or pad_score <= self.REJECT_MAX:
+                return self._interrupt("REJECTED")
+            # Uncertainty loses all progress but never extends the deadline.
+            if not roll:
+                return self._interrupt("RETRY")
+            if self.roll and self.roll != roll:
+                return self._interrupt("REJECTED")
+            self.roll = roll
+            if pad_score < self.LIVE_MIN:
+                return self._interrupt("RETRY")
+            if self.last is not None and now - self.last < self.MIN_INTERVAL:
+                return {"phase": self.phase}
+            if self.last is None or now - self.last > self.MAX_GAP:
+                self.start = now
+                self.count = 0
+            self.last = now
+            self.count += 1
+            self.phase = "SCANNING"
+            if self.count < self.MIN_SAMPLES or now - self.start < self.HOLD_SECONDS:
+                return {"phase": self.phase}
+            self.phase = "PASSED"
+            self.deadline = min(self.deadline, now + self.MAX_GAP)
+            self.ticket = secrets.token_urlsafe(32)
+            return {"phase": self.phase, "ticket": self.ticket}

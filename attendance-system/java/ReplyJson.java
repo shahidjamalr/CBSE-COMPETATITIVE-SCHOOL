@@ -24,6 +24,10 @@ final class ReplyJson {
         throw invalid();
     }
 
+    String textOr(String key, String fallback) {
+        return fields.containsKey(key) ? text(key) : fallback;
+    }
+
     int count(String key) {
         if (fields.get(key) instanceof Long n && n >= 0 && n <= Integer.MAX_VALUE) return n.intValue();
         throw invalid();

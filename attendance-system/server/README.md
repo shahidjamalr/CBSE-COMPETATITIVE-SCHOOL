@@ -2,6 +2,10 @@
 
 Start with your computer. This exercise needs no purchased terminal, cloud service or message provider. Use synthetic examples first. A staffed, supervised evaluation with consenting adults and an independent attendance fallback is still needed before considering any school use. Keep the Flask development server on the loopback address.
 
+## Choose the gate mode
+
+The commands and camera lab below teach the default head-turn exercise. For a person who stands still, use the [passive pilot guide](../java/PASSIVE.md) instead. It explains the two-model check, timed decision and isolated practice register. The local lab still illustrates head turns in either server mode.
+
 ## Learn in five steps
 
 | Step | Exercise | What to notice |

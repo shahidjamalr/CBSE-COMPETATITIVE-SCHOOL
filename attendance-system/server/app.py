@@ -1,4 +1,4 @@
-"""GateVision pilot. The school gate owns face vectors and checks movement locally."""
+"""GateVision pilot. The gate owns face vectors and checks liveness locally."""
 import csv
 import io
 import json
@@ -19,15 +19,26 @@ else:
 
 APP_DIR = Path(__file__).resolve().parent
 MODE = os.getenv("GATEVISION_MODE", "gate")
+LIVENESS = os.getenv("GATEVISION_LIVENESS", "motion")
+if LIVENESS not in ("motion", "passive"):
+    raise RuntimeError("GATEVISION_LIVENESS must be motion or passive")
+PASSIVE = LIVENESS == "passive"
+if PASSIVE and MODE != "gate":
+    raise RuntimeError("Passive liveness is only available on a local gate")
 STATE_DIR = Path(os.getenv("GATEVISION_STATE_DIR", APP_DIR / (
     ".gatevision" if MODE == "gate" else ".gatevision-office")))
+GATE_DATABASE = "passive-pilot.sqlite3" if PASSIVE else "attendance.sqlite3"
 DB_PATH = Path(os.getenv("ATTENDANCE_DB", APP_DIR / (
-    "attendance.sqlite3" if MODE == "gate" else "office.sqlite3")))
+    GATE_DATABASE if MODE == "gate" else "office.sqlite3")))
+if PASSIVE and DB_PATH.resolve() == (APP_DIR / "attendance.sqlite3").resolve():
+    raise RuntimeError("Use a separate test database for passive liveness")
+# SQLite keeps this marker in the file header, even when the database is renamed.
+PASSIVE_DB_ID = 0x47565031  # GVP1
 TREND_DAYS = 30
 IST = timezone(timedelta(hours=5, minutes=30))
 app = Flask(__name__, root_path=str(APP_DIR))
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024
-challenge = recognition.GateChallenge()
+challenge = recognition.PassiveChallenge() if PASSIVE else recognition.GateChallenge()
 
 
 def school_time():
@@ -46,10 +57,18 @@ def initialize():
     # Never let an office server accidentally use the biometric database.
     with closing(connect()) as con, con:
         fields = {r[1] for r in con.execute("PRAGMA table_info(students)")}
+        db_id = con.execute("PRAGMA application_id").fetchone()[0]
+        if PASSIVE and db_id != PASSIVE_DB_ID:
+            if db_id or con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                raise RuntimeError("Passive liveness requires a separate, empty pilot database")
+        if not PASSIVE and db_id == PASSIVE_DB_ID:
+            raise RuntimeError("This test database belongs to the passive pilot")
         if fields and ("embedding" in fields) != (MODE == "gate"):
             raise RuntimeError("Use a separate database for gate and office modes")
         con.execute("PRAGMA journal_mode = WAL")
         con.execute("BEGIN IMMEDIATE")
+        if PASSIVE:
+            con.execute(f"PRAGMA application_id = {PASSIVE_DB_ID}")
         if MODE == "gate":
             con.execute("""CREATE TABLE IF NOT EXISTS students (
                 roll TEXT PRIMARY KEY, name TEXT NOT NULL, embedding TEXT NOT NULL,
@@ -74,6 +93,8 @@ def initialize():
 def health():
     result = dict(service="ccs-face-attendance-api", api_version=2,
                   status="ok", mode=MODE, attendance_enabled=MODE == "gate")
+    if MODE == "gate":
+        result["liveness"] = LIVENESS
     with closing(connect()) as con:
         con.execute("SELECT 1 FROM students LIMIT 1").fetchone()
         if access.device_authorized():
@@ -101,6 +122,9 @@ def compare(con, probe):
 @app.post("/api/students/enroll")
 def enroll():
     body = json_object()
+    # A restarted gate must not silently redirect an enrollment to a different register.
+    if body.get("liveness", "motion") != LIVENESS:
+        return jsonify(error="Reopen enrollment for the active gate mode."), 409
     roll = student_text(body.get("roll"), 80)
     name = student_text(body.get("name"), 120)
     if not roll or not name:
@@ -123,7 +147,8 @@ def enroll():
         created = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         con.execute("INSERT INTO students(roll,name,embedding,created_at) VALUES(?,?,?,?)",
                     (roll, name, json.dumps(vector), created))
-        sync.enqueue_student(con, roll, name, created)
+        if not PASSIVE:
+            sync.enqueue_student(con, roll, name, created)
         challenge.clear()
     return jsonify(status="enrolled", roll=roll, name=name), 201
 
@@ -134,7 +159,17 @@ def match():
     with challenge.lock:
         if body.get("single_face") is not True:
             challenge.clear()
-            return jsonify(match=None, reason="one_face_required", attendance_marked=False)
+            return jsonify(match=None, phase=challenge.phase, reason="one_face_required",
+                           attendance_marked=False)
+        yaw = body.get("yaw")
+        if PASSIVE:
+            if (type(yaw) not in (int, float) or not -1.5 <= yaw <= 1.5
+                    or type(body.get("reset")) is not bool):
+                challenge.clear()
+                return jsonify(error="A valid yaw and boolean reset are required."), 400
+        elif "pad_score" in body:
+            challenge.clear()
+            return jsonify(error="This gate requires a movement challenge."), 400
         try:
             probe = recognition.validate_vector(body.get("embedding"))
         except ValueError as exc:
@@ -147,9 +182,13 @@ def match():
             challenge.clear()
             return jsonify(error=str(exc)), 503
         student = result["match"]
-        motion = challenge.observe(student["roll"] if student else None, body.get("yaw"),
-                                   reset=body.get("reset") is True)
-        return jsonify(**result, **motion, attendance_marked=False)
+        reading = body.get("pad_score") if PASSIVE else yaw
+        try:
+            check = challenge.observe(student["roll"] if student else None, reading,
+                                      reset=body.get("reset") is True)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(**result, **check, attendance_marked=False)
 
 
 def insert_once(con, roll, stamp):
@@ -166,18 +205,29 @@ def record_attendance():
     roll = student_text(body.get("roll"), 80)
     if not roll:
         return jsonify(error="valid roll is required"), 400
-    if body.get("movement_check") is not True or not challenge.consume(roll, body.get("ticket")):
-        return jsonify(error="A fresh, completed movement challenge is required."), 403
-    stamp = school_time().isoformat(" ")
-    day = stamp[:10]
-    with closing(connect()) as con, con:
-        con.execute("BEGIN IMMEDIATE")
+    check, other = ("passive_check", "movement_check") if PASSIVE else ("movement_check", "passive_check")
+    # Take locks in the same order as enrollment. Check ticket freshness after
+    # obtaining the SQLite write lock so a busy register cannot delay a stale write.
+    with challenge.lock, closing(connect()) as con, con:
+        if PASSIVE:
+            con.execute("PRAGMA busy_timeout = 100")
+        try:
+            con.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError:
+            challenge.clear()
+            return jsonify(error="Register unavailable. Start a new scan."), 503
+        if (not challenge.consume(roll, body.get("ticket"))
+                or body.get(check) is not True or other in body):
+            return jsonify(error=f"A fresh, completed {LIVENESS} check is required."), 403
+        stamp = school_time().isoformat(" ")
+        day = stamp[:10]
         if not con.execute("SELECT 1 FROM students WHERE roll=?", (roll,)).fetchone():
             return jsonify(error="student is not enrolled"), 404
         if insert_once(con, roll, stamp):
-            # One transaction for the check-in and its two downstream jobs.
-            sync.enqueue_checkin(con, roll, day, stamp)
-            office.on_checkin(con, roll, day, stamp)
+            # Passive pilot data stays local, including enrollment events.
+            if not PASSIVE:
+                sync.enqueue_checkin(con, roll, day, stamp)
+                office.on_checkin(con, roll, day, stamp)
             return jsonify(status="present", roll=roll, date=day, time=stamp), 201
         original = con.execute("""SELECT marked_at FROM attendance
             WHERE roll=? AND attendance_date=?""", (roll, day)).fetchone()[0]

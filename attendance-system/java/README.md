@@ -4,6 +4,8 @@ Use a Java 17+ JDK and a local Python environment with the packages in [the serv
 
 **Pilot only.** A moving photograph or video may fool the head-turn check. A match does not establish that a child is safe inside the school. Use fictional records or your own face with permission. Do not depend on this pilot for official attendance, unattended school operations or parent alerts. Preserve an independent manual attendance option.
 
+**Want to stand still?** Follow [Passive liveness](PASSIVE.md) for the two-second hold, five-second decision window and separate practice register. Both Flask and Java must be in passive mode. The normal launch commands below use a head turn.
+
 ## Lesson 1 · Test with the camera off
 
 From the project root on macOS, after creating the server virtual environment, run the following.
@@ -13,7 +15,7 @@ cd java
 ../server/.venv/bin/python -B test_gate.py
 ```
 
-The first run fetches OpenCV, YuNet and SFace and checks the files' SHA-256 hashes. To prepare only those dependencies, use `sh run.sh --prepare`. The test starts a temporary Flask server with fresh keys and a disposable SQLite database. Java submits invented 128-number vectors and simulated head positions. The test confirms that an interrupted capture cancels, another person cannot finish the same check, and two successful check-ins for the same roll leave one row. A portrait screenshot appears in `.cache/portrait-check.png`.
+The first run fetches OpenCV, YuNet and SFace and checks the files' SHA-256 hashes. To prepare only those dependencies, use `sh run.sh --prepare`. The test starts a temporary Flask server with fresh keys and a disposable SQLite database. Java submits invented 128-number vectors and simulated head positions or liveness scores to separate motion and passive test servers. The test confirms that an interrupted capture cancels, another person cannot finish the same check, and two successful check-ins for the same roll leave one row. A portrait screenshot appears in `.cache/portrait-check.png`.
 
 **What to observe.** A database constraint protects the first arrival time even when the same roll completes a second check. This property is called idempotence. The synthetic test exercises the software path. Read [the vision checks](VISION.md) for separate model and image quality tests.
 
@@ -41,7 +43,7 @@ sh run.sh --enroll
 
 Enter a roll number and name. Stand alone in good light with your face centered. Choose **Enroll one face** when the button becomes available and hold still. Java uses the face currently displayed followed by five clear, consistent frames. If the face disappears, a second face appears, the pose changes too far or the frames disagree, capture cancels. A new click is required. Close the enrollment window before starting the gate.
 
-**What to observe.** YuNet locates the face and five landmarks. SFace aligns the image and produces a 128-number embedding. Java normalizes the embeddings and their average to length one. Only the averaged vector, roll and name are sent to the local enrollment API. The vector is sensitive biometric data.
+**What to observe.** YuNet locates the face and five landmarks. SFace aligns the image and produces a 128-number embedding. Java normalizes the embeddings and their average to length one. The local enrollment API receives the averaged vector, roll, name and selected gate mode. The vector is sensitive biometric data.
 
 ## Lesson 4 · Hands-free demonstration
 
@@ -71,8 +73,9 @@ Stand alone. Look straight, follow the random left or right prompt **as seen on 
 | GatePreview.java | OpenCV capture and the Swing window |
 | GateDisplay.java | Vertical gate presentation |
 | FaceQuality.java and EnrollmentBatch.java | Quality checks, consistency and averaging |
+| PassiveLiveness.java and PassiveCheck.java | Two MiniFASNet predictions per sample and the camera-free model check |
 | GateFlow.java | Fresh observations, server prompts, completion and reset |
 | AttendanceApi.java and ReplyJson.java | Authenticated local HTTP and structured replies |
-| ../server/recognition.py | Cosine scores and the server's movement state machine |
+| ../server/recognition.py | Cosine scores and the server's motion and passive checks |
 
 The earlier MovementChallenge.java and EmbeddingStore.java learning examples are outside the active build.

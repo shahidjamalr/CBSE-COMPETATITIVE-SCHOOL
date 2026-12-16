@@ -30,15 +30,16 @@ public class GatePreview {
     private final EnrollmentBatch batch = new EnrollmentBatch();
     private final GateFlow flow = new GateFlow();
     private final AttendanceApi api;
-    private final boolean enrolling;
+    private final boolean enrolling, passive;
     private int enrolledCount;
     private String prompt = "";
     private String apiStatus = "API connected";
 
-    private GatePreview(String apiUrl, boolean enrolling, boolean portrait) throws Exception {
+    private GatePreview(String apiUrl, boolean enrolling, boolean portrait, boolean passive) throws Exception {
         this.portrait = portrait;
         this.enrolling = enrolling;
-        api = new AttendanceApi(apiUrl, enrolling);
+        this.passive = passive && !enrolling;
+        api = new AttendanceApi(apiUrl, enrolling, passive);
     }
 
     private JPanel enrollmentControls() {
@@ -65,7 +66,7 @@ public class GatePreview {
         window = new JFrame("CBSE Competitive School • Recognition preview");
         window.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
         if (portrait) {
-            gateDisplay = new GateDisplay();
+            gateDisplay = new GateDisplay(passive);
             Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
             double factor = Math.min((screen.width - 30) / 720.0, (screen.height - 60) / 1280.0);
             gateDisplay.setPreferredSize(new Dimension((int)(720 * factor), (int)(1280 * factor)));
@@ -80,8 +81,9 @@ public class GatePreview {
         challengeLabel = new JLabel("Starting…", SwingConstants.CENTER);
         challengeLabel.putClientProperty("html.disable", Boolean.TRUE);
         window.getContentPane().setBackground(new Color(16, 32, 52));
-        JLabel title = new JLabel(enrolling ? "Staff enrollment   /   Attendance disabled"
-                : "School gate   /   Hands-free demo");
+        String mode = api.passiveServer() ? "Passive liveness pilot" : "Head-turn pilot";
+        JLabel title = new JLabel((enrolling ? "Staff enrollment   /   Attendance disabled   /   "
+                : "School gate   /   ") + mode);
         for (JLabel label : new JLabel[]{title, stats, video, challengeLabel}) {
             label.setForeground(Color.WHITE);
             label.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
@@ -103,7 +105,8 @@ public class GatePreview {
         window.setVisible(true);
     }
 
-    private static void drawFace(Mat image, float[] row, AttendanceApi.Match student, boolean hideIdentity, boolean portrait) {
+    private static void drawFace(Mat image, float[] row, AttendanceApi.Match student,
+                                 boolean hideIdentity, boolean portrait, boolean stopped) {
         // Each row contains x, y, width, height, five (x,y) landmarks and a score.
         Point start = new Point(row[0], row[1]);
         Point end = new Point(row[0] + row[2], row[1] + row[3]);
@@ -121,14 +124,14 @@ public class GatePreview {
         Imgproc.rectangle(image, new Point(x - 5, top - 3), new Point(x + width, top + (known ? 89 : 42)),
                 new Scalar(18, 28, 20), -1);
         if (known) {
-            putLabel(image, "POSSIBLE MATCH", x + 6, top + 19,
+            putLabel(image, student.phase() == AttendanceApi.Phase.PASSED ? "CHECKED IN" : "POSSIBLE MATCH", x + 6, top + 19,
                     0.52, new Scalar(185, 230, 185), 1);
             putLabel(image, "ROLL " + student.roll(), x + 6, top + 51,
                     0.95, new Scalar(75, 255, 70), 2);
             putLabel(image, student.name(), x + 6, top + 78,
                     0.72, new Scalar(165, 255, 165), 2);
         } else {
-            putLabel(image, "UNKNOWN FACE", x + 6, top + 30,
+            putLabel(image, stopped ? "STEP AWAY" : "UNKNOWN FACE", x + 6, top + 30,
                     0.82, new Scalar(60, 70, 255), 2);
         }
     }
@@ -191,20 +194,34 @@ public class GatePreview {
         return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 
-    private AttendanceApi.Match sample(FaceRecognizerSF recognizer, Mat preview, Mat faces, double yaw) {
-        long captured = System.nanoTime();
+    private AttendanceApi.Match sample(FaceRecognizerSF recognizer, Mat preview, Mat faces,
+                                       double yaw, long captured, PassiveLiveness liveness) {
+        Mat face = faces.row(0);
+        float[] vector = null;
         try {
-            AttendanceApi.Match match = flow.sample(api, extract(recognizer, preview, faces), yaw, captured);
+            // The detector, PAD model and SFace must all see the same unmarked image.
+            if (passive && !liveness.isFresh(preview)) {
+                flow.interrupt("Waiting for a new camera frame.");
+                return null;
+            }
+            vector = FaceQuality.embedding(recognizer, preview, face);
+            AttendanceApi.Match match = passive
+                    ? flow.passiveSample(api, vector, yaw, liveness.score(preview, face), captured)
+                    : flow.sample(api, vector, yaw, captured);
             apiStatus = "API connected";
             return match;
         } catch (Exception e) {
-            flow.clear(errorText(e));
+            if (passive) flow.stop("Scan interrupted. Step away and retry.");
+            else flow.clear(errorText(e));
             apiStatus = "Check-in interrupted";
             return null;
+        } finally {
+            face.release();
+            if (vector != null) java.util.Arrays.fill(vector, 0f);
         }
     }
 
-    private void capture(int index) throws Exception {
+    private void capture(int index, PassiveLiveness liveness) throws Exception {
         VideoCapture camera = new VideoCapture();
         Mat frame = new Mat(), preview = new Mat(), annotated = new Mat(), faces = new Mat();
         try {
@@ -227,6 +244,7 @@ public class GatePreview {
                 if (!camera.read(frame) || frame.empty()) {
                     throw new IllegalStateException("Camera stopped providing frames. Reconnect and restart.");
                 }
+                long captured = System.nanoTime();
                 double scale = Math.min(1.0, Math.min((double) WIDTH / frame.cols(), (portrait ? 1100.0 : 600.0) / frame.rows()));
                 Imgproc.resize(frame, preview, new Size(), scale, scale, Imgproc.INTER_AREA);
                 detector.setInputSize(preview.size());
@@ -239,21 +257,34 @@ public class GatePreview {
                 if (oneFace) faces.get(0, 0, row);
                 double yaw = oneFace ? noseOffset(row) : Double.NaN;
                 EnrollmentBatch.Frame shown = enrolling ? enroll(recognizer, preview, faces, row) : null;
-                if (!enrolling && (!oneFace || !Double.isFinite(yaw) || row[2] < 80 || row[3] < 80)) {
-                    flow.clear(oneFace ? "Move closer and face the camera" : "Stand alone and face the camera");
-                    cachedMatch = null;
-                    lastMatchRequest = 0;
-                } else if (!enrolling && !flow.finished()) {
-                    long requestNow = System.nanoTime();
-                    if (lastMatchRequest == 0 || requestNow - lastMatchRequest >= SAMPLE_INTERVAL) {
-                        lastMatchRequest = requestNow;
-                        cachedMatch = sample(recognizer, preview, faces, yaw);
+                if (!enrolling) {
+                    boolean ready;
+                    if (passive) {
+                        String issue = FaceQuality.enrollmentIssue(preview, row, faces.rows());
+                        ready = flow.passiveFrame(faces.rows(), issue, captured);
+                        if (!oneFace || flow.finished() || flow.stopped()) liveness.clear();
+                        // Briefly show only a confirmed identity, and hide it immediately on face loss.
+                        if (!ready && (!flow.finished() || issue != null || captured - lastMatchRequest >= 1_200_000_000L))
+                            cachedMatch = null;
+                    } else {
+                        if (!oneFace || !Double.isFinite(yaw) || row[2] < 80 || row[3] < 80) {
+                            flow.clear(oneFace ? "Move closer and face the camera" : "Stand alone and face the camera");
+                            cachedMatch = null;
+                            lastMatchRequest = 0;
+                        }
+                        ready = oneFace && Double.isFinite(yaw) && row[2] >= 80 && row[3] >= 80 && !flow.finished();
+                    }
+                    if (ready && (lastMatchRequest == 0 || captured - lastMatchRequest >= SAMPLE_INTERVAL)) {
+                        lastMatchRequest = captured;
+                        cachedMatch = sample(recognizer, preview, faces, yaw, captured, liveness);
                     }
                 }
                 // The cache is solely for the overlay between API samples.
                 for (int i = 0; i < faces.rows(); i++) {
                     faces.get(i, 0, row);
-                    drawFace(annotated, row, cachedMatch, enrolling || flow.finished(), portrait);
+                    boolean hide = passive ? cachedMatch == null && !flow.unknown() && !flow.stopped()
+                                           : enrolling || flow.finished();
+                    drawFace(annotated, row, cachedMatch, hide, portrait, flow.stopped());
                 }
 
                 frames++;
@@ -275,7 +306,7 @@ public class GatePreview {
                 SwingUtilities.invokeAndWait(() -> {
                     if (!window.isDisplayable()) return;
                     if (portrait) {
-                        gateDisplay.present(image, displayedMatch, challengeStatus, checkedIn, flow.unknown());
+                        gateDisplay.present(image, displayedMatch, challengeStatus, flow.status());
                         return;
                     }
                     if (video.getIcon() == null || video.getIcon().getIconHeight() != image.getHeight()
@@ -287,7 +318,8 @@ public class GatePreview {
                     video.setIcon(new ImageIcon(image));
                     stats.setText(status);
                     challengeLabel.setText(challengeStatus);
-                    challengeLabel.setForeground(checkedIn ? new Color(140, 255, 140) : new Color(255, 218, 116));
+                    challengeLabel.setForeground(checkedIn ? new Color(140, 255, 140)
+                            : flow.unknown() || flow.stopped() ? new Color(255, 107, 125) : new Color(255, 218, 116));
                     if (enrolling) {
                         displayed = shown;
                         enrollButton.setEnabled(shown != null && enrollRequest.get() == null);
@@ -295,6 +327,7 @@ public class GatePreview {
                 });
             }
         } finally {
+            if (liveness != null) liveness.clear();
             camera.release();
             frame.release();
             preview.release();
@@ -305,27 +338,37 @@ public class GatePreview {
     }
 
     public static void main(String[] args) throws Exception {
-        boolean enrolling = args.length > 0 && args[0].equals("--enroll");
-        boolean portrait = args.length > 0 && args[0].equals("--portrait");
-        int offset = (enrolling || portrait) ? 1 : 0;
-        if (args.length > offset + 2 || (args.length > offset && !args[offset].matches("[0-9]{1,4}"))) {
-            System.err.println("Usage: sh run.sh [--enroll|--portrait] [camera-index] [http://127.0.0.1:PORT]");
+        boolean enrolling = false, portrait = false, passive = false;
+        int offset = 0;
+        while (offset < args.length) {
+            String option = args[offset];
+            if (option.equals("--enroll") && !enrolling) enrolling = true;
+            else if (option.equals("--portrait") && !portrait) portrait = true;
+            else if (option.equals("--passive") && !passive) passive = true;
+            else break;
+            offset++;
+        }
+        if ((enrolling && portrait) || args.length > offset + 2
+                || (args.length > offset && !args[offset].matches("[0-9]{1,4}"))) {
+            System.err.println("Usage: sh run.sh [--passive] [--enroll|--portrait] [camera-index] [http://127.0.0.1:PORT]");
             System.exit(1);
         }
         int cameraIndex = args.length > offset ? Integer.parseInt(args[offset]) : 0;
         String port = System.getenv().getOrDefault("ATTENDANCE_PORT", "5055");
         String apiUrl = args.length > offset + 1 ? args[offset + 1] : "http://127.0.0.1:" + port;
         GatePreview preview;
+        PassiveLiveness liveness;
         try {
-            preview = new GatePreview(apiUrl, enrolling, portrait);
+            preview = new GatePreview(apiUrl, enrolling, portrait, passive);
             preview.enrolledCount = preview.api.health();
+            OpenCV.loadLocally();
+            liveness = preview.passive ? new PassiveLiveness() : null;
         } catch (Exception e) {
             System.err.println("Camera did not start. " + errorText(e));
-            System.err.println("Check the local gate server, port and keys. Then run sh run.sh again.");
+            System.err.println("Check the local gate server, port, keys and models. Then retry the same command.");
             System.exit(1);
             return;
         }
-        OpenCV.loadLocally();
-        preview.capture(cameraIndex);
+        preview.capture(cameraIndex, liveness);
     }
 }

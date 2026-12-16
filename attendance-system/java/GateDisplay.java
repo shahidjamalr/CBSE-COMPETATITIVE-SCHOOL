@@ -16,16 +16,21 @@ final class GateDisplay extends JPanel {
     private BufferedImage frame;
     private String prompt = "Starting camera";
     private AttendanceApi.Match match;
-    private boolean finished, unknown;
+    private final boolean passive;
+    private GateFlow.Status status = GateFlow.Status.READY;
 
-    GateDisplay() { setBackground(new Color(0x040C18)); }
+    GateDisplay(boolean passive) {
+        this.passive = passive;
+        setBackground(new Color(0x040C18));
+    }
 
-    void present(BufferedImage frame, AttendanceApi.Match match, String prompt, boolean finished, boolean unknown) {
+    void present(BufferedImage frame, AttendanceApi.Match match, String prompt, GateFlow.Status status) {
         this.frame = frame;
-        this.match = finished || unknown ? null : match;
+        this.match = passive
+                ? (status == GateFlow.Status.FINISHED && match != null && match.phase() == AttendanceApi.Phase.PASSED ? match : null)
+                : (status == GateFlow.Status.SCANNING ? match : null);
         this.prompt = prompt;
-        this.finished = finished;
-        this.unknown = unknown;
+        this.status = status;
         repaint();
     }
 
@@ -55,7 +60,10 @@ final class GateDisplay extends JPanel {
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             g.setPaint(new GradientPaint(0, 0, new Color(0x102745), 0, H, getBackground()));
             g.fillRect(0, 0, W, H);
-            Color accent = finished || match != null ? GREEN : unknown ? RED : ICE;
+            boolean finished = status == GateFlow.Status.FINISHED;
+            boolean unknown = status == GateFlow.Status.UNKNOWN;
+            boolean stopped = status == GateFlow.Status.STOPPED;
+            Color accent = finished || match != null ? GREEN : unknown || stopped ? RED : ICE;
             line(g, "CBSE Competitive School", 71, 39, Color.WHITE);
             String clock = LocalTime.now(ZoneId.of("Asia/Kolkata")).format(CLOCK);
             line(g, "MOHANIA     /     GATEVISION     /     " + clock, 117, 22, LIGHT);
@@ -73,13 +81,15 @@ final class GateDisplay extends JPanel {
             g.setStroke(new BasicStroke(4f));
             g.draw(mask);
 
-            int step = finished ? 3 : match == null ? 0 : switch (match.phase()) {
-                case CENTER -> 0;
+            int step = finished ? 3 : passive && status == GateFlow.Status.SCANNING ? 1
+                    : match == null ? 0 : switch (match.phase()) {
                 case LEFT, RIGHT -> 1;
                 case RETURN -> 2;
                 case PASSED -> 3;
+                default -> 0;
             };
-            String[] labels = {"Face", "Turn", "Return"};
+            String[] labels = passive ? new String[]{"Face", "Liveness", "Check-in"}
+                    : new String[]{"Face", "Turn", "Return"};
             for (int i = 0; i < 3; i++) {
                 Color color = i < step ? GREEN : i == step ? accent : LIGHT;
                 g.setColor(i <= step ? color : new Color(0x304661));
@@ -88,7 +98,7 @@ final class GateDisplay extends JPanel {
                 line(g, labels[i], 856, 21, color);
                 g.translate((1-i)*220, 0);
             }
-            String instruction = match == null ? prompt : switch (match.phase()) {
+            String instruction = passive || match == null ? prompt : switch (match.phase()) {
                 case LEFT -> "←   Turn left on screen";
                 case RIGHT -> "Turn right on screen   →";
                 case RETURN -> "Look straight again";
@@ -100,12 +110,16 @@ final class GateDisplay extends JPanel {
                 line(g, match.name(), 1124, 44, new Color(0xBCFFD2));
             } else if (finished) {
                 line(g, "Check-in complete", 1070, 58, GREEN);
+            } else if (stopped) {
+                line(g, "Please step away", 1070, 56, RED);
             } else if (unknown) {
                 line(g, "Unknown face", 1070, 60, RED);
+            } else if (passive && status == GateFlow.Status.SCANNING) {
+                line(g, "Look straight at the camera", 1070, 39, LIGHT);
             } else {
                 line(g, "One person at a time", 1070, 39, LIGHT);
             }
-            line(g, "ATTENDANCE PILOT", 1220, 20, LIGHT);
+            line(g, passive ? "PASSIVE LIVENESS PILOT" : "ATTENDANCE PILOT", 1220, 20, LIGHT);
         } finally { g.dispose(); }
     }
 }

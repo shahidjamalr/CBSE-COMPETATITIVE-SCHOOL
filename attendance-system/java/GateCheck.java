@@ -40,7 +40,7 @@ final class GateCheck {
     }
 
     private static void portraitTest() throws Exception {
-        var display = new GateDisplay();
+        var display = new GateDisplay(false);
         display.setSize(720, 1280);
         var scene = new BufferedImage(800, 450, BufferedImage.TYPE_INT_RGB);
         Graphics2D sd = scene.createGraphics();
@@ -53,15 +53,88 @@ final class GateCheck {
         var canvas = new BufferedImage(720,1280,BufferedImage.TYPE_INT_RGB);
         Graphics2D g = canvas.createGraphics();
         display.present(scene,new AttendanceApi.Match("0001", "Test Student", AttendanceApi.Phase.LEFT, null),
-                "Turn left",false,false);
+                "Turn left",GateFlow.Status.SCANNING);
         display.paint(g);
         ImageIO.write(canvas, "png", new File(".cache/portrait-check.png"));
         int[] old = canvas.getRGB(60,950,600,220,null,0,600);
-        display.present(scene,null,"Please step away",true,false);
+        display.present(scene,null,"Please step away",GateFlow.Status.FINISHED);
         display.paint(g);
         int[] updated = canvas.getRGB(60,950,600,220,null,0,600);
         require(!java.util.Arrays.equals(old,updated),"Old identity stayed on screen");
+        display = new GateDisplay(true);
+        display.setSize(720, 1280);
+        var candidate = new AttendanceApi.Match("0001", "Synthetic", AttendanceApi.Phase.SCANNING, null);
+        display.present(scene,null,"Hold still",GateFlow.Status.SCANNING);
+        display.paint(g);
+        old = canvas.getRGB(60,950,600,220,null,0,600);
+        display.present(scene,candidate,"Hold still",GateFlow.Status.SCANNING);
+        display.paint(g);
+        updated = canvas.getRGB(60,950,600,220,null,0,600);
+        require(java.util.Arrays.equals(old, updated), "Leaked a candidate before confirmation");
+        ImageIO.write(canvas, "png", new File(".cache/passive-portrait-check.png"));
         g.dispose();
+    }
+
+    private static AttendanceApi.Match passive(GateFlow flow, AttendanceApi gate, int id, double score)
+            throws Exception {
+        long now = System.nanoTime();
+        require(flow.passiveFrame(1, null, now), "Camera should be ready");
+        return flow.passiveSample(gate, unit(id), 0, score, now);
+    }
+
+    private static void passiveTests(AttendanceApi gate) throws Exception {
+        for (double score : new double[]{Double.NaN, Double.POSITIVE_INFINITY, -1, 1.1}) {
+            try { gate.match(unit(0), 0, true, score); throw new AssertionError("Invalid score accepted"); }
+            catch (IllegalArgumentException expected) {}
+        }
+        try { gate.match(unit(0), 0, true); throw new AssertionError("Missing score accepted"); }
+        catch (IllegalArgumentException expected) {}
+        GateFlow flow = new GateFlow();
+        require(passive(flow,gate,0,.1)==null && flow.stopped() && !flow.finished(), "Spoof accepted");
+        long now = System.nanoTime();
+        require(!flow.passiveFrame(1,null,now), "Missing step-away guard");
+        flow.passiveFrame(0,null,now);
+        require(!flow.passiveFrame(1,null,now+100_000_000L),"One blank frame reset the gate");
+        flow.passiveFrame(0,null,now+200_000_000L);
+        flow.passiveFrame(0,null,now+600_000_000L);
+        require(passive(flow,gate,2,.99)==null && flow.unknown(),"Unknown accepted");
+        require(passive(flow,gate,2,.10)==null && flow.stopped(),"Unmatched rejection lost");
+        flow.clear("Next attempt");
+        require(passive(flow,gate,0,.99)==null && !flow.finished(),"Single frame accepted");
+        require(passive(flow,gate,1,.99)==null && flow.stopped(),"Mixed identities accepted");
+        flow.clear("Next attempt");
+        passive(flow,gate,0,.99);
+        flow.interrupt("Blur");
+        require(passive(flow,gate,1,.99)==null && flow.stopped(),"Face changed after blur");
+        flow.clear("Next attempt");
+        passive(flow,gate,0,.99);
+        require(!flow.passiveFrame(2,null,System.nanoTime()) && flow.stopped(),"Two faces accepted");
+        flow.clear("Next attempt");
+        now = System.nanoTime();
+        flow.passiveFrame(1,"Blur",now);
+        flow.passiveFrame(1,null,now+4_999_000_000L);
+        flow.interrupt("Frozen frame");
+        require(!flow.passiveFrame(1,null,now+5_000_000_000L) && flow.stopped() && !flow.finished(),
+                "Uncertain or frozen frame extended deadline");
+        for (int attempt=0; attempt<2; attempt++) {
+            flow.clear("Next attempt");
+            require(passive(flow,gate,0,.65)==null && !flow.finished(), "Uncertain score accepted");
+            long begin = System.nanoTime();
+            AttendanceApi.Match shown = null;
+            for (int i=0; i<20 && !flow.finished(); i++) {
+                Thread.sleep(160);
+                shown = passive(flow,gate,0,.99);
+                if (!flow.finished()) require(shown==null,"Identity leaked while scanning");
+            }
+            long elapsed = System.nanoTime() - begin;
+            System.out.printf("Synthetic passive check-in %d completed in %.2f s%n", attempt + 1, elapsed / 1e9);
+            require(elapsed>=2_000_000_000L && elapsed<5_000_000_000L, "Unexpected scan timing");
+            require(flow.finished() && shown!=null && shown.roll().equals("0001") && shown.ticket()==null,
+                    "Missing confirmation or displayed a live ticket");
+            require(flow.prompt().contains(attempt==0 ? "recorded" : "Already"),"Missing repeat status");
+            require(!flow.passiveFrame(1,null,System.nanoTime()), "Duplicate attempt");
+        }
+        System.out.println("Passed passive timing, unknown, spoof, identity, interruption and retry checks.");
     }
 
     private static AttendanceApi.Match sample(GateFlow flow, AttendanceApi api, int id, double yaw) throws Exception {
@@ -90,14 +163,19 @@ final class GateCheck {
     public static void main(String[] args) throws Exception {
         if (System.getenv("GATEVISION_TEST_URL") == null) throw new IllegalStateException("Use test_gate.py");
         String url = System.getenv("GATEVISION_TEST_URL");
-        batchTests();
-        portraitTest();
+        boolean passive = "passive".equals(System.getenv("GATEVISION_LIVENESS"));
+        if (!passive) {
+            batchTests();
+            portraitTest();
+        }
         for (String invalid : new String[]{"http://example.invalid",url+"/path","http://127.0.0.1:65536",url+"@bad.invalid"}) {
             try { new AttendanceApi(invalid, false); throw new AssertionError("Accepted invalid target"); }
             catch (IllegalArgumentException expected) {}
         }
-        var gate = new AttendanceApi(url,false);
-        var staff = new AttendanceApi(url,true);
+        try { new AttendanceApi(url,false,!passive).health(); throw new AssertionError("Wrong gate mode accepted"); }
+        catch (IllegalStateException expected) {}
+        var gate = new AttendanceApi(url,false,passive);
+        var staff = new AttendanceApi(url,true,passive);
         require(gate.health()==0 && staff.health()==0, "Expected empty temporary roster");
         try { gate.enroll("003","Forbidden",unit(2)); throw new AssertionError("Gate can enroll"); }
         catch (IllegalStateException expected) {}
@@ -106,6 +184,10 @@ final class GateCheck {
         staff.enroll("0001","Test } \"क\" \\ A",unit(0));
         staff.enroll("0002","Synthetic B",unit(1));
         require(gate.health()==2,"Enrollment failed");
+        if (passive) {
+            passiveTests(gate);
+            return;
+        }
         GateFlow flow = new GateFlow();
         require(sample(flow,gate,2,0)==null && flow.unknown(),"Unknown accepted");
         sample(flow,gate,0,0);

@@ -26,7 +26,8 @@ class DashboardTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         # app.py initializes SQLite on import. Isolate both its globals and its DB.
         with patch.dict(os.environ, ATTENDANCE_DB=str(Path(temp.name) / "test.sqlite3"),
-                        GATEVISION_STATE_DIR=temp.name, GATEVISION_MODE="gate", GATEVISION_HTTPS="0"), \
+                        GATEVISION_STATE_DIR=temp.name, GATEVISION_MODE="gate",
+                        GATEVISION_LIVENESS="motion", GATEVISION_HTTPS="0"), \
                 patch.object(sys, "path", [str(SERVER.parent), *sys.path]):
             server = runpy.run_path(str(SERVER), run_name="dashboard_test_app")
         server["app"].testing = True

@@ -2,6 +2,8 @@
 
 ## GateVision dashboard and Java camera
 
+For a check-in without a head turn, start with [the passive liveness pilot](java/PASSIVE.md). It has a camera-free model test and a separate practice register. Keep official attendance independent during evaluation.
+
 Start with [the step-by-step pilot guide](server/README.md). Open the [interactive camera lab](http://127.0.0.1:5055/learn) once the server starts. The [Java camera](java/README.md) has separate enrollment, laptop and portrait display modes. The local [staff office](server/OFFICE.md) supports reviewed corrections and unsent parent previews. A [fictional demo](http://127.0.0.1:5055/dashboard?demo=1) needs no staff account. The head-turn exercise has not been validated against spoofing. Keep the pilot separate from official attendance.
 
 ## Earlier Python prototype
