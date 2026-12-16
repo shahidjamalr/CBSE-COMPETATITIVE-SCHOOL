@@ -24,9 +24,17 @@ public final class FaceQuality {
             if (!Float.isFinite(row[i])) return "Invalid face coordinates";
         }
         // YuNet row: box (x,y,width,height), eyes, nose, mouth corners, detector score.
-        if (row[14] < 0.95f || row[2] < 100 || row[3] < 100) return "Move closer to the camera";
-        if (row[0] < 0 || row[1] < 0 || row[0] + row[2] > frame.cols()
-                || row[1] + row[3] > frame.rows()) return "Keep the whole face in view";
+        // A clipped face can also have a low detection score. Fix framing first.
+        // The 85% rule only selects a hint, never whether a face passes.
+        boolean fillsFrame = row[2] >= frame.cols() * .85 || row[3] >= frame.rows() * .85;
+        boolean clipped = row[0] < 0 || row[1] < 0 || row[0] + row[2] > frame.cols()
+                || row[1] + row[3] > frame.rows();
+        boolean weakDetection = row[14] < 0.95f;
+        if (fillsFrame && (clipped || weakDetection))
+            return "Step back slightly. Keep your whole face in view";
+        if (clipped) return "Center your face inside the frame";
+        if (row[2] < 100 || row[3] < 100) return "Move closer to the camera";
+        if (weakDetection) return "Look straight at the camera in even light";
         for (int i = 4; i < 14; i += 2) {
             if (row[i] < row[0] || row[i] > row[0] + row[2]
                     || row[i+1] < row[1] || row[i+1] > row[1] + row[3])

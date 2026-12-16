@@ -8,7 +8,7 @@ final class EnrollmentBatch {
 
     private final FaceQuality.SampleSet samples = new FaceQuality.SampleSet();
     private Request active;
-    private String prompt = "Enter a roll and name, then face the camera alone.";
+    private String prompt = "Face ready. Enter roll and name, then click Enroll one face.";
 
     String prompt() { return prompt; }
     boolean busy() { return active != null; }

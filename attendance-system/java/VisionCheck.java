@@ -19,6 +19,29 @@ public final class VisionCheck {
         if (!condition) throw new AssertionError(label);
     }
 
+    private static void checkFramingHints() {
+        Mat frame = Mat.zeros(450, 800, CvType.CV_8UC3);
+        try {
+            float[] row = {220, -12, 330, 444, 326, 150, 446, 150, 386, 230,
+                           340, 310, 432, 310, .92f};
+            check(FaceQuality.enrollmentIssue(frame, row, 1).startsWith("Step back"),
+                    "A large cropped face with a weak score should move back");
+            row[1] = 0;
+            check(FaceQuality.enrollmentIssue(frame, row, 1).startsWith("Step back"),
+                    "A weak edge-to-edge detection should not move closer");
+            row[1] = 60;
+            row[3] = 320;
+            check(FaceQuality.enrollmentIssue(frame, row, 1).contains("even light"),
+                    "Low confidence alone does not imply distance");
+            row[2] = 92;
+            check(FaceQuality.enrollmentIssue(frame, row, 1).startsWith("Move closer"),
+                    "Small in-frame face");
+            row[0] = -5;
+            check(FaceQuality.enrollmentIssue(frame, row, 1).startsWith("Center"),
+                    "Fix cropping before distance");
+        } finally { frame.release(); }
+    }
+
     private static void checkEnrollment() {
         float[] row = {8, 8, 112, 112, 42, 46, 86, 46, 64, 64, 48, 85, 80, 85, .99f};
         Mat frame = Mat.zeros(128, 128, CvType.CV_8UC3);
@@ -131,6 +154,7 @@ public final class VisionCheck {
     public static void main(String[] args) throws Exception {
         OpenCV.loadLocally();
         System.out.println("Loaded OpenCV " + Core.VERSION + ". Camera and attendance API are off.");
+        checkFramingHints();
         checkEnrollment();
         var detector = FaceDetectorYN.create(".cache/yunet.onnx", "", new Size(320, 320), .9f, .3f, 5000);
         var recognizer = FaceRecognizerSF.create(".cache/sface.onnx", "");
